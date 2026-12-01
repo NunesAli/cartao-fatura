@@ -517,7 +517,7 @@
             </button>
             <button type="button" onclick="requestClearAllExpenses()" class="px-4 py-2.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 font-semibold text-xs sm:text-sm rounded-xl flex items-center gap-2 transition">
               <i data-lucide="trash-2" class="w-4 h-4 text-rose-300"></i>
-              <span>Zerar Gastos</span>
+              <span>Zerar Gastos do Mês</span>
             </button>
           </div>
         </div>
@@ -865,9 +865,19 @@
                     <span id="wizard-item-refund-badge" class="hidden inline-block text-xs font-bold px-2 py-0.5 rounded-md bg-cyan-100 text-cyan-800 border border-cyan-300">Reembolso / Desconto</span>
                   </div>
                 </div>
-                <div class="text-right">
-                  <span id="wizard-item-amount-label" class="text-xs text-slate-500 block">Valor Total</span>
-                  <span id="wizard-item-amount" class="font-display text-2xl font-extrabold text-slate-900 tabular-nums">R$ 480,00</span>
+                <div class="text-right shrink-0">
+                  <label for="wizard-item-amount-input" id="wizard-item-amount-label" class="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">Valor da Parcela no Mês (Editável)</label>
+                  <div class="inline-flex items-center gap-1 bg-white border border-slate-300 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 rounded-xl px-2.5 py-1.5 shadow-2xs">
+                    <span class="text-xs font-extrabold text-slate-400">R$</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      id="wizard-item-amount-input"
+                      oninput="handleWizardAmountEdit(this.value)"
+                      class="w-28 text-right font-display text-xl font-extrabold text-slate-900 tabular-nums bg-transparent focus:outline-none"
+                    />
+                  </div>
+                  <span id="wizard-item-total-remaining-hint" class="hidden text-[11px] font-semibold text-indigo-700 block mt-1"></span>
                 </div>
               </div>
             </div>
@@ -1006,7 +1016,7 @@
   </div>
 
   <!-- =========================================================
-       MODAL 5: CONFIRMAÇÃO PARA ZERAR GASTOS
+       MODAL 5: CONFIRMAÇÃO PARA ZERAR GASTOS DO MÊS
   ========================================================== -->
   <div id="confirm-clear-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-4">
     <div class="min-h-full flex items-center justify-center">
@@ -1015,14 +1025,14 @@
           <i data-lucide="alert-triangle" class="w-6 h-6"></i>
         </div>
         <div>
-          <h3 class="font-display font-bold text-slate-900 text-base">Zerar todos os gastos?</h3>
-          <p class="text-xs text-slate-500 mt-1">
-            Todos os lançamentos e marcações de pagamento serão apagados na nuvem e para todos os participantes. Os perfis e PINs cadastrados serão mantidos.
+          <h3 id="confirm-clear-title" class="font-display font-bold text-slate-900 text-base">Zerar gastos do mês?</h3>
+          <p id="confirm-clear-desc" class="text-xs text-slate-500 mt-1">
+            Apenas os lançamentos e marcações de pagamento do mês selecionado serão apagados. Os gastos dos outros meses, cartões e PINs cadastrados permanecerão intactos.
           </p>
         </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" onclick="closeConfirmClearModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Cancelar</button>
-          <button type="button" onclick="confirmClearAllExpenses()" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm">Sim, Zerar Tudo</button>
+          <button type="button" onclick="confirmClearAllExpenses()" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm">Sim, Zerar Este Mês</button>
         </div>
       </div>
     </div>
@@ -3425,7 +3435,19 @@
       copyTextFallback(msg, `Resumo de ${user.name} copiado para o WhatsApp!`);
     }
 
+    // ---------------------------------------------------------
+    // ZERAR GASTOS SOMENTE DO MÊS SELECIONADO
+    // ---------------------------------------------------------
     function requestClearAllExpenses() {
+      const monthLabel = formatMonthLabel(state.selectedMonth);
+      const titleEl = document.getElementById('confirm-clear-title');
+      const descEl = document.getElementById('confirm-clear-desc');
+      if (titleEl) {
+        titleEl.textContent = `Zerar Gastos de ${monthLabel}?`;
+      }
+      if (descEl) {
+        descEl.innerHTML = `Apenas os lançamentos e marcações de pagamento referentes a <strong>${monthLabel}</strong> serão apagados na nuvem. Os gastos dos outros meses, configurações dos cartões e PINs permanecerão intactos.`;
+      }
       document.getElementById('confirm-clear-modal').classList.remove('hidden');
       refreshIcons();
     }
@@ -3435,12 +3457,84 @@
     }
 
     function confirmClearAllExpenses() {
-      state.expenses = [];
-      state.payments = {};
+      const targetYM = state.selectedMonth;
+      const monthLabel = formatMonthLabel(targetYM);
+      const updatedExpenses = [];
+
+      (state.expenses || []).forEach(exp => {
+        const startYM = exp.date.slice(0, 7);
+        const diff = getMonthDiff(startYM, targetYM);
+        const totalInst = Math.max(1, Number(exp.installments) || 1);
+
+        // Se o lançamento não incide no mês selecionado, mantém intacto
+        if (diff < 0 || diff >= totalInst) {
+          updatedExpenses.push(exp);
+          return;
+        }
+
+        // Caso incida no mês selecionado, remove apenas a parcela deste mês preservando parcelas anteriores e futuras
+        const monthlyAmt = exp.totalAmount / totalInst;
+
+        // 1) Parcelas anteriores a este mês
+        if (diff > 0) {
+          const prevInst = diff;
+          let prevCustomSplits = null;
+          if (exp.splitType === 'CUSTOM' && exp.customSplits) {
+            prevCustomSplits = {};
+            Object.keys(exp.customSplits).forEach(uid => {
+              prevCustomSplits[uid] = Number(((Number(exp.customSplits[uid]) / totalInst) * prevInst).toFixed(2));
+            });
+          }
+          updatedExpenses.push({
+            ...exp,
+            id: exp.id + '-pre',
+            totalAmount: Number((monthlyAmt * prevInst).toFixed(2)),
+            installments: prevInst,
+            customSplits: prevCustomSplits
+          });
+        }
+
+        // 2) Parcelas posteriores a este mês
+        const remAfter = totalInst - diff - 1;
+        if (remAfter > 0) {
+          const nextStartYM = addMonthsToYM(targetYM, 1);
+          const dayPart = exp.date.slice(8, 10) || '15';
+          let nextCustomSplits = null;
+          if (exp.splitType === 'CUSTOM' && exp.customSplits) {
+            nextCustomSplits = {};
+            Object.keys(exp.customSplits).forEach(uid => {
+              nextCustomSplits[uid] = Number(((Number(exp.customSplits[uid]) / totalInst) * remAfter).toFixed(2));
+            });
+          }
+          updatedExpenses.push({
+            ...exp,
+            id: exp.id + '-post',
+            date: `${nextStartYM}-${dayPart}`,
+            totalAmount: Number((monthlyAmt * remAfter).toFixed(2)),
+            installments: remAfter,
+            customSplits: nextCustomSplits
+          });
+        }
+      });
+
+      state.expenses = updatedExpenses;
+
+      // Remove apenas as marcações de pagamento deste mês
+      Object.keys(state.payments || {}).forEach(key => {
+        if (key.startsWith(`${targetYM}_`)) {
+          delete state.payments[key];
+        }
+      });
+
+      // Remove apenas a meta de conferência da fatura deste mês, se existir
+      if (state.pdfTargets && state.pdfTargets[targetYM] !== undefined) {
+        delete state.pdfTargets[targetYM];
+      }
+
       saveAllData(true);
       closeConfirmClearModal();
       renderCurrentView();
-      showToast('Todos os gastos foram zerados na nuvem!', 'success');
+      showToast(`Gastos de ${monthLabel} zerados! Os demais meses foram mantidos.`, 'success');
     }
 
     // ---------------------------------------------------------
@@ -3813,7 +3907,7 @@
       document.getElementById('import-raw-textarea').value =
 `15/NOV; 1234; Outback Steakhouse Shopping; 1x; 540,00
 16/NOV; 5678; Posto Shell Combustível; 1x; 220,00
-17/NOV; 1234; Booking Hotel Fim de Ano; 1/3; 1200,00`;
+17/NOV; 1234; Leroy Merlin Florianopolis; 3/6; 54,99`;
       updateImportPreviewSummary();
     }
 
@@ -3891,17 +3985,8 @@
       lines.forEach(line => {
         const parts = line.includes(';') ? line.split(';').map(p => p.trim()) : line.split('\t').map(p => p.trim());
         if (parts.length >= 5) {
-          const parcRaw = parts[3].toLowerCase().replace('x', '').trim();
-          let remInst = 1;
-          if (parcRaw.includes('/')) {
-            const [cP, tP] = parcRaw.split('/').map(n => parseInt(n, 10));
-            if (tP && cP) remInst = Math.max(1, tP - cP + 1);
-          } else {
-            remInst = parseInt(parcRaw, 10) || 1;
-          }
-          const totalVal = parseFlexibleCurrency(parts[4]);
-          if (!isNaN(totalVal) && totalVal !== 0) {
-            const monthVal = totalVal / remInst;
+          const monthVal = parseFlexibleCurrency(parts[4]);
+          if (!isNaN(monthVal) && monthVal !== 0) {
             count++;
             if (monthVal > 0) posSum += monthVal;
             else negSum += monthVal;
@@ -4170,7 +4255,6 @@
           const page = await pdf.getPage(pageNum);
           const textContent = await page.getTextContent();
 
-          // Agrupa itens por proximidade vertical (tolerância de 5px) para manter colunas alinhadas na mesma linha
           const sortedItems = [...textContent.items].sort((a, b) => {
             const yDiff = b.transform[5] - a.transform[5];
             if (Math.abs(yDiff) > 5) return yDiff;
@@ -4182,49 +4266,43 @@
             const str = (item.str || '').trim();
             if (!str) return;
             const y = item.transform[5];
-            const x = item.transform[4];
-            const existingRow = rows.find(r => Math.abs(r.y - y) <= 5);
-            if (existingRow) {
-              existingRow.items.push({ x, str });
+            const lastRow = rows[rows.length - 1];
+            if (lastRow && Math.abs(lastRow.y - y) <= 5) {
+              lastRow.parts.push({ x: item.transform[4], text: str });
             } else {
-              rows.push({ y, items: [{ x, str }] });
+              rows.push({ y, parts: [{ x: item.transform[4], text: str }] });
             }
           });
 
-          rows.sort((a, b) => b.y - a.y).forEach(r => {
-            const lineText = r.items
-              .sort((a, b) => a.x - b.x)
-              .map(i => i.str)
-              .join(' ')
-              .replace(/\s{2,}/g, ' ')
-              .trim();
-            if (lineText) fullExtractedLines.push(`__PAGE_${pageNum}__ ${lineText}`);
+          rows.forEach(r => {
+            r.parts.sort((a, b) => a.x - b.x);
+            fullExtractedLines.push(r.parts.map(p => p.text).join('  '));
           });
         }
 
-        const rawDump = fullExtractedLines.map(l => l.replace(/^__PAGE_\d+__\s*/, '')).join('\n');
-        document.getElementById('import-raw-pdf-dump').value = rawDump;
+        const rawText = fullExtractedLines.join('\n');
+        document.getElementById('import-raw-pdf-dump').value = rawText;
         document.getElementById('toggle-raw-pdf-btn').classList.remove('hidden');
 
-        const parsedLines = smartParseAnyInvoiceInput(fullExtractedLines.join('\n'), { sourceType: 'PDF' });
+        const parsedLines = smartParseAnyInvoiceInput(rawText, { sourceType: 'PDF' });
         statusBadge.classList.add('hidden');
 
         if (parsedLines.length > 0) {
           document.getElementById('import-raw-textarea').value = parsedLines.join('\n');
           updateImportPreviewSummary();
           const dupNote = lastImportedDuplicateLines.length > 0 ? ` (${lastImportedDuplicateLines.length} já existentes ignorados)` : '';
-          showToast(`${parsedLines.length} novo(s) lançamento(s) extraído(s) do PDF!${dupNote}`, 'success');
+          showToast(`${parsedLines.length} novo(s) lançamento(s) identificado(s) no PDF!${dupNote}`, 'success');
         } else if (lastImportedDuplicateLines.length > 0) {
           document.getElementById('import-raw-textarea').value = '';
           updateImportPreviewSummary();
           showToast(`Nenhum lançamento novo no PDF (${lastImportedDuplicateLines.length} já estavam cadastrados).`, 'success');
         } else {
           document.getElementById('import-raw-pdf-dump').classList.remove('hidden');
-          showToast('PDF lido, mas nenhum padrão automático foi detectado. Verifique o texto bruto abaixo.', 'error');
+          showToast('PDF lido, mas nenhum lançamento automático foi detectado. Verifique o texto bruto abaixo.', 'error');
         }
       } catch (err) {
         statusBadge.classList.add('hidden');
-        showToast('Erro ao processar o PDF. Verifique se o arquivo não possui senha.', 'error');
+        showToast('Erro ao ler PDF. Verifique se o arquivo não possui senha.', 'error');
       }
     }
 
@@ -4238,71 +4316,40 @@
 
     function reprocessLastImportedRaw() {
       if (!lastImportedRawCache) return;
-      const { rawText, sourceType } = lastImportedRawCache;
-      const parsed = smartParseAnyInvoiceInput(rawText, { sourceType, skipCacheUpdate: true });
-      const ta = document.getElementById('import-raw-textarea');
-      if (ta) {
-        ta.value = parsed.join('\n');
-        updateImportPreviewSummary();
-      }
-      const ignBox = document.getElementById('import-ignored-duplicates-box');
-      if (ignBox && !ignBox.classList.contains('hidden')) {
-        if (lastImportedDuplicateLines.length > 0) {
-          ignBox.textContent = 'Lançamentos ignorados por já existirem no sistema:\n' + lastImportedDuplicateLines.join('\n');
-        } else {
-          ignBox.classList.add('hidden');
-        }
-      }
+      const parsedLines = smartParseAnyInvoiceInput(lastImportedRawCache.rawText, lastImportedRawCache.options);
+      document.getElementById('import-raw-textarea').value = parsedLines.join('\n');
+      updateImportPreviewSummary();
     }
 
-    function normalizeMerchantFingerprint(desc) {
-      return String(desc || '')
-        .replace(/\[[^\]]*\]/g, '')
-        .replace(/\([^)]*\)/g, '')
-        .replace(/\b(PARCELA|PARC\.?)\s*\d+\s*\/\s*\d+/gi, '')
-        .replace(/\b\d+\s*\/\s*\d+\b/g, '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9]/g, '')
-        .toLowerCase()
-        .slice(0, 14);
+    function normalizeDescForDedupe(desc) {
+      return normalizeText(desc)
+        .replace(/^(mp|pag|ifd|ec|uber|99app|picpay|paypal|sumup|stone|cielo|rede|getnet|mercadopago|amazon|shopee)\s*[\*\-\.]\s*/gi, '')
+        .replace(/\b(parc|parcela)\s*\d+\/\d+/gi, '')
+        .replace(/[^a-z0-9]/g, '');
     }
 
-    function buildExistingExpensePool() {
-      const pool = [];
-      (state.expenses || []).forEach(exp => {
-        const totalInst = Math.max(1, Number(exp.installments) || 1);
-        const monthlyVal = Number((exp.totalAmount / totalInst).toFixed(2));
-        const fp = normalizeMerchantFingerprint(exp.description);
-        for (let i = 0; i < totalInst; i++) {
-          const ym = addMonthsToYM(exp.date.slice(0, 7), i);
-          pool.push({
-            ym,
-            exactDate: i === 0 ? exp.date : null,
-            val: monthlyVal,
-            fp,
-            used: false
-          });
-        }
+    function isExpenseAlreadyInDatabase(isoDate, cardName, description, monthVal) {
+      const targetYM = isoDate.slice(0, 7);
+      const normNewDesc = normalizeDescForDedupe(description);
+      const existingMonthItems = getItemsForMonth(targetYM, 'ALL');
+
+      return existingMonthItems.some(existing => {
+        if (Math.abs(existing.monthlyTotal - monthVal) > 0.05) return false;
+        const normOldDesc = normalizeDescForDedupe(existing.description);
+        const sameDesc = normNewDesc && normOldDesc && (
+          normNewDesc === normOldDesc ||
+          (normNewDesc.length >= 5 && normOldDesc.includes(normNewDesc)) ||
+          (normOldDesc.length >= 5 && normNewDesc.includes(normOldDesc))
+        );
+        if (existing.date === isoDate && sameDesc) return true;
+        if (existing.card === cardName && existing.date === isoDate && Math.abs(existing.monthlyTotal - monthVal) <= 0.02) return true;
+        return false;
       });
-      return pool;
     }
 
-    function smartParseAnyInvoiceInput(rawText, options = {}) {
-      if (!options.skipCacheUpdate) {
-        lastImportedRawCache = { rawText, sourceType: options.sourceType || 'AUTO' };
-      }
-
-      const defaultCard = document.getElementById('import-card-select')?.value || 'Cartão 1';
-      const refYear = document.getElementById('import-year-select')?.value || '2026';
-      const ignorePayments = document.getElementById('import-ignore-payments-chk')?.checked ?? true;
-      const dedupeExisting = document.getElementById('import-dedupe-existing-chk')?.checked ?? true;
-
-      const existingPool = dedupeExisting ? buildExistingExpensePool() : [];
-      const duplicateSummary = [];
-
-      const monthAbbrs = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
-      const monthNameMap = {
+    function formatCanonicalDateDDMMM(rawDateToken) {
+      const monthsPT = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+      const monthAliases = {
         JAN: 'JAN', JANEIRO: 'JAN',
         FEV: 'FEV', FEVEREIRO: 'FEV', FEB: 'FEV',
         MAR: 'MAR', MARCO: 'MAR', 'MARÇO': 'MAR',
@@ -4316,580 +4363,444 @@
         NOV: 'NOV', NOVEMBRO: 'NOV',
         DEZ: 'DEZ', DEZEMBRO: 'DEZ', DEC: 'DEZ'
       };
+      const clean = String(rawDateToken || '').trim().toUpperCase().replace(/\s+/g, '');
+      const isoMatch = clean.match(/^(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})$/);
+      if (isoMatch) {
+        const mIdx = parseInt(isoMatch[2], 10) - 1;
+        return `${isoMatch[3].padStart(2, '0')}/${monthsPT[mIdx] || isoMatch[2].padStart(2, '0')}`;
+      }
+      const m = clean.match(/^(\d{1,2})[\/\-\.]([A-ZÇ]{3,9}|\d{1,2})(?:[\/\-\.](\d{2,4}))?$/);
+      if (!m) return clean;
+      const day = m[1].padStart(2, '0');
+      const mRaw = m[2];
+      if (/^\d{1,2}$/.test(mRaw)) {
+        const idx = parseInt(mRaw, 10) - 1;
+        return `${day}/${monthsPT[idx] || mRaw.padStart(2, '0')}`;
+      }
+      return `${day}/${monthAliases[mRaw] || mRaw.slice(0, 3)}`;
+    }
 
-      const rawLines = String(rawText || '')
-        .replace(/\r\n/g, '\n')
-        .split('\n')
-        .map(l => l.trim())
-        .filter(Boolean);
+    function detectSmartDelimiter(lines) {
+      const candidates = [';', '\t', '|', ','];
+      let bestDelim = null;
+      let bestScore = 0;
 
-      if (rawLines.length === 0) {
-        lastImportedDuplicateLines = [];
-        return [];
+      for (const delim of candidates) {
+        let validRows = 0;
+        for (const line of lines.slice(0, 25)) {
+          const cols = line.split(delim);
+          if (cols.length >= 3 && cols.length <= 12) {
+            validRows++;
+          }
+        }
+        if (validRows > bestScore && validRows >= 2) {
+          bestScore = validRows;
+          bestDelim = delim;
+        }
+      }
+      return bestDelim;
+    }
+
+    function splitCsvRowRespectingQuotes(row, delim) {
+      const result = [];
+      let current = '';
+      let inQuotes = false;
+      for (let i = 0; i < row.length; i++) {
+        const ch = row[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === delim && !inQuotes) {
+          result.push(current.trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current.trim());
+      return result;
+    }
+
+    function smartParseStructuredRows(lines, options = {}) {
+      const delim = detectSmartDelimiter(lines);
+      if (!delim) return null;
+
+      const defaultCard = options.defaultCard || document.getElementById('import-card-select')?.value || 'Cartão 1';
+      const refYear = options.refYear || document.getElementById('import-year-select')?.value || '2026';
+      const ignorePayments = options.ignorePayments !== undefined
+        ? options.ignorePayments
+        : (document.getElementById('import-ignore-payments-chk')?.checked ?? true);
+
+      const dateRegex = /^(\d{4}[\-\/]\d{1,2}[\-\/]\d{1,2}|\d{1,2}[\/\-\.\s]+(?:[A-Za-zÀ-ÿ]{3,9}|\d{1,2})(?:[\/\-\.\s]+\d{2,4})?)$/;
+      const amountRegex = /^[+-]?\s*(?:R\$\s*)?[+-]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}\s*[+-]?$/;
+      const instRegex = /^(?:PARC(?:ELA)?\s*)?(\d{1,2}\s*[\/]\s*\d{1,2}|\d{1,2}\s*x)$/i;
+
+      let colMap = null;
+      const results = [];
+
+      for (const rawLine of lines) {
+        const cols = splitCsvRowRespectingQuotes(rawLine, delim).map(c => c.replace(/^"|"$/g, '').trim());
+        if (cols.length < 2) continue;
+
+        const normCols = cols.map(c => normalizeText(c));
+        const hasHeaderKeywords = normCols.some(c =>
+          c === 'data' || c === 'date' || c.includes('estabelecimento') || c.includes('descricao') || c === 'title' || c === 'valor' || c === 'amount'
+        );
+
+        if (hasHeaderKeywords && !cols.some(c => amountRegex.test(c))) {
+          colMap = {
+            dateIdx: normCols.findIndex(c => c === 'data' || c === 'date' || c.includes('data')),
+            descIdx: normCols.findIndex(c => c.includes('estabelecimento') || c.includes('descricao') || c.includes('historico') || c === 'title' || c.includes('lancamento')),
+            amountIdx: normCols.findIndex(c => c === 'valor' || c === 'amount' || c.includes('valor') || c.includes('parcela r')),
+            instIdx: normCols.findIndex(c => c.includes('parcela') && !c.includes('valor')),
+            cardIdx: normCols.findIndex(c => c.includes('cartao') || c.includes('final'))
+          };
+          continue;
+        }
+
+        let dateStr = '';
+        let amountStr = '';
+        let instStr = '';
+        let cardStr = defaultCard;
+        let descParts = [];
+
+        if (colMap && colMap.dateIdx >= 0 && colMap.amountIdx >= 0) {
+          dateStr = cols[colMap.dateIdx] || '';
+          amountStr = cols[colMap.amountIdx] || '';
+          if (colMap.instIdx >= 0 && cols[colMap.instIdx]) instStr = cols[colMap.instIdx];
+          if (colMap.cardIdx >= 0 && cols[colMap.cardIdx]) cardStr = resolveCardLabel(cols[colMap.cardIdx], defaultCard);
+          if (colMap.descIdx >= 0 && cols[colMap.descIdx]) {
+            descParts.push(cols[colMap.descIdx]);
+          } else {
+            cols.forEach((c, idx) => {
+              if (idx !== colMap.dateIdx && idx !== colMap.amountIdx && idx !== colMap.instIdx && idx !== colMap.cardIdx && c) {
+                descParts.push(c);
+              }
+            });
+          }
+        } else {
+          cols.forEach(c => {
+            if (!c) return;
+            if (!dateStr && dateRegex.test(c)) {
+              dateStr = c;
+            } else if (!amountStr && amountRegex.test(c)) {
+              amountStr = c;
+            } else if (!instStr && instRegex.test(c)) {
+              instStr = c;
+            } else if (/^cart[aã]o\s*[12]$/i.test(c) || /^\d{4}$/.test(c)) {
+              if (/cart[aã]o\s*2/i.test(c)) cardStr = 'Cartão 2';
+              else if (/cart[aã]o\s*1/i.test(c)) cardStr = 'Cartão 1';
+            } else {
+              descParts.push(c);
+            }
+          });
+        }
+
+        if (!dateStr || !amountStr) continue;
+
+        let desc = descParts.join(' - ').replace(/\s{2,}/g, ' ').trim();
+        if (!desc) continue;
+
+        if (!instStr) {
+          const inlineInst = desc.match(/(?:\bPARC(?:ELA)?\s*|\b|\()(\d{1,2}\s*\/\s*\d{1,2})(?:\)|\b)/i);
+          if (inlineInst) {
+            instStr = inlineInst[1].replace(/\s+/g, '');
+            desc = desc.replace(inlineInst[0], ' ').replace(/\s{2,}/g, ' ').trim();
+          }
+        }
+        const finalInst = instStr ? instStr.replace(/\s+/g, '') : '1x';
+
+        const upperDesc = desc.toUpperCase();
+        if (ignorePayments && (
+          upperDesc.includes('PAGAMENTO EM') ||
+          upperDesc.includes('PAGAMENTO RECEBIDO') ||
+          upperDesc.includes('PAGTO FATURA') ||
+          upperDesc.includes('PAGAMENTO FATURA') ||
+          upperDesc.includes('SALDO ANTERIOR')
+        )) {
+          continue;
+        }
+
+        let cleanAmt = amountStr.replace(/R\$/gi, '').replace(/\s+/g, '');
+        if (cleanAmt.endsWith('-')) cleanAmt = '-' + cleanAmt.slice(0, -1);
+        else if (cleanAmt.endsWith('+')) cleanAmt = cleanAmt.slice(0, -1);
+        const numericVal = parseFlexibleCurrency(cleanAmt);
+        if (isNaN(numericVal) || numericVal === 0) continue;
+
+        const formattedVal = numericVal.toFixed(2).replace('.', ',');
+        const canonDate = formatCanonicalDateDDMMM(dateStr);
+        results.push({
+          canonDate,
+          isoDate: parsePlanilhaDate(canonDate, refYear),
+          cardStr,
+          desc,
+          finalInst,
+          numericVal,
+          formattedLine: `${canonDate}; ${cardStr}; ${desc}; ${finalInst}; ${formattedVal}`
+        });
       }
 
-      const firstCleanLine = rawLines[0].replace(/^__PAGE_\d+__\s*/, '');
-      const hasSemicolon = firstCleanLine.includes(';');
-      const hasTab = firstCleanLine.includes('\t');
-      const isStructuredDelimited = (hasSemicolon || hasTab) && rawLines.length >= 2;
+      return results.length > 0 ? results : null;
+    }
+
+    function smartParseUnstructuredLines(lines, options = {}) {
+      const defaultCard = options.defaultCard || document.getElementById('import-card-select')?.value || 'Cartão 1';
+      const refYear = options.refYear || document.getElementById('import-year-select')?.value || '2026';
+      const ignorePayments = options.ignorePayments !== undefined
+        ? options.ignorePayments
+        : (document.getElementById('import-ignore-payments-chk')?.checked ?? true);
+
+      const dateStartRegex = /^(\d{4}[\-\/]\d{1,2}[\-\/]\d{1,2}|\d{1,2}\s*[\/\-\.]\s*(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ|JANEIRO|FEVEREIRO|MARCO|MARÇO|ABRIL|MAIO|JUNHO|JULHO|AGOSTO|SETEMBRO|OUTUBRO|NOVEMBRO|DEZEMBRO|FEB|APR|MAY|AUG|SEP|OCT|DEC|\d{1,2})(?:\s*[\/\-\.]\s*\d{2,4})?)\b/i;
+      const amountEndRegex = /([+-]?\s*(?:R\$\s*)?[+-]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}\s*[+-]?)$/;
+      const amountAnywhereRegex = /[+-]?\s*(?:R\$\s*)?[+-]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}\s*[+-]?/g;
+
+      const mergedLines = [];
+      for (let i = 0; i < lines.length; i++) {
+        const curr = lines[i];
+        const hasDate = dateStartRegex.test(curr);
+        const hasAmount = amountEndRegex.test(curr);
+
+        if (hasDate && !hasAmount && i + 1 < lines.length) {
+          const next = lines[i + 1];
+          if (!dateStartRegex.test(next) && amountEndRegex.test(next)) {
+            mergedLines.push(`${curr} ${next}`);
+            i++;
+            continue;
+          }
+          if (!dateStartRegex.test(next) && i + 2 < lines.length && !dateStartRegex.test(lines[i + 2]) && amountEndRegex.test(lines[i + 2])) {
+            mergedLines.push(`${curr} ${next} ${lines[i + 2]}`);
+            i += 2;
+            continue;
+          }
+        }
+        mergedLines.push(curr);
+      }
 
       const results = [];
-      const seenLineKeys = new Set();
+      let activeCard = defaultCard;
 
-      function registerParsedEntry(dateFormatted, cardNum, desc, instFormatted, totalVal) {
-        const cleanDesc = String(desc || '')
-          .replace(/^"+|"+$/g, '')
-          .replace(/^[\-\–\—\•\*]+\s*/, '')
-          .replace(/\s{2,}/g, ' ')
-          .trim();
+      const ignoreLineKeywords = [
+        'TOTAL DA FATURA', 'TOTAL A PAGAR', 'VALOR TOTAL', 'LIMITE DISPONIVEL', 'LIMITE TOTAL',
+        'PAGAMENTO MINIMO', 'VENCIMENTO', 'MELHOR DIA', 'RESUMO DA FATURA', 'ENCARGOS',
+        'IOF DE FINANCIAMENTO', 'JUROS DE MORA', 'MULTA POR ATRASO', 'TARIFA', 'ANUIDADE DIFERENCIADA'
+      ];
 
-        if (!cleanDesc || cleanDesc.length < 2) return;
-        if (isNaN(totalVal) || Math.abs(totalVal) < 0.01) return;
+      for (const line of mergedLines) {
+        const upperLine = normalizeText(line).toUpperCase();
 
-        const lowerDesc = cleanDesc.toLowerCase();
-        if (
-          lowerDesc.includes('total da fatura') ||
-          lowerDesc.includes('pagamento mínimo') ||
-          lowerDesc.includes('pagamento minimo') ||
-          lowerDesc.includes('limite total') ||
-          lowerDesc.includes('limite disponível') ||
-          lowerDesc.includes('limite disponivel') ||
-          lowerDesc.includes('saldo anterior') ||
-          lowerDesc.includes('saldo pendente') ||
-          lowerDesc.includes('encargos rotativos') ||
-          lowerDesc.includes('descrição') && lowerDesc.includes('valor')
-        ) {
-          return;
+        if (upperLine.includes('CARTAO') && upperLine.includes('FINAL')) {
+          if (upperLine.includes('2')) activeCard = 'Cartão 2';
         }
 
-        const isPaymentEntry =
-          lowerDesc.includes('pagamento recebido') ||
-          lowerDesc.includes('pagamento efetuado') ||
-          lowerDesc.includes('pagamento fatura') ||
-          lowerDesc.includes('pgto fatura') ||
-          lowerDesc.includes('pagamento de fatura') ||
-          lowerDesc.includes('débito automático') ||
-          lowerDesc.includes('debito automatico') ||
-          lowerDesc.includes('valor pendente do mês anterior') ||
-          lowerDesc.includes('valor pendente do mes anterior') ||
-          lowerDesc.includes('juros de pagamento parcial');
-
-        if (ignorePayments && isPaymentEntry) {
-          return;
-        }
-
-        const valStr = totalVal.toFixed(2).replace('.', ',');
-        const canonical = `${dateFormatted}; ${cardNum || defaultCard}; ${cleanDesc}; ${instFormatted}; ${valStr}`;
-
-        if (dedupeExisting) {
-          const isoDate = parsePlanilhaDate(dateFormatted, refYear);
-          const itemYM = isoDate.slice(0, 7);
-          let remInst = 1;
-          if (instFormatted.includes('/')) {
-            const [cP, tP] = instFormatted.split('/').map(n => parseInt(n, 10));
-            if (tP && cP) remInst = Math.max(1, tP - cP + 1);
-          }
-          const monthlyVal = Number((totalVal / remInst).toFixed(2));
-          const fp = normalizeMerchantFingerprint(cleanDesc);
-
-          let matchIdx = existingPool.findIndex(e =>
-            !e.used &&
-            e.exactDate === isoDate &&
-            Math.abs(e.val - monthlyVal) <= 0.15 &&
-            (e.fp === fp || (fp.length >= 4 && e.fp.includes(fp.slice(0, 5))) || (e.fp.length >= 4 && fp.includes(e.fp.slice(0, 5))))
-          );
-
-          if (matchIdx === -1) {
-            matchIdx = existingPool.findIndex(e =>
-              !e.used &&
-              e.ym === itemYM &&
-              Math.abs(e.val - monthlyVal) <= 0.15 &&
-              (e.fp === fp || (fp.length >= 4 && e.fp.includes(fp.slice(0, 5))) || (e.fp.length >= 4 && fp.includes(e.fp.slice(0, 5))))
-            );
-          }
-
-          if (matchIdx === -1) {
-            matchIdx = existingPool.findIndex(e =>
-              !e.used &&
-              e.exactDate === isoDate &&
-              Math.abs(e.val - monthlyVal) <= 0.05
-            );
-          }
-
-          if (matchIdx !== -1) {
-            existingPool[matchIdx].used = true;
-            duplicateSummary.push(canonical);
-            return;
-          }
-        }
-
-        const dedupKey = `${dateFormatted}|${cleanDesc.toLowerCase().slice(0, 18)}|${valStr}`;
-        if (!seenLineKeys.has(dedupKey)) {
-          seenLineKeys.add(dedupKey);
-          results.push(canonical);
-        }
-      }
-
-      // Detector especializado para Faturas em PDF do Nubank (layout moderno com seção TRANSAÇÕES DE)
-      const isNubankPdf = (options.sourceType === 'PDF' || /TRANSA[ÇC][ÕO]ES DE\s+\d{2}\s+[A-Z]{3}/i.test(rawText)) &&
-        (/Nubank|Nu Pagamentos|TRANSA[ÇC][ÕO]ES DE/i.test(rawText));
-
-      if (isNubankPdf) {
-        const cleanPageLines = rawLines.map(l => l.replace(/^__PAGE_\d+__\s*/, '').trim()).filter(Boolean);
-        const startIdx = cleanPageLines.findIndex(l => /TRANSA[ÇC][ÕO]ES DE/i.test(l));
-        const txLines = startIdx !== -1 ? cleanPageLines.slice(startIdx) : cleanPageLines;
-
-        let currentHolder = 'Alisson';
-        let inPaymentsSection = false;
-        let currentTx = null;
-
-        const dateStartRe = /^(\d{2})\s+(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b\s*(.*)$/i;
-        const moneyRe = /([\-–—]?\s*R\$\s*\d{1,3}(?:\.\d{3})*,\d{2})/g;
-
-        const flushNubankTx = () => {
-          if (!currentTx) return;
-          const rawBlock = currentTx.raw
-            .replace(/[กบΠ☑•]/g, ' ')
-            .replace(/\.{2,}/g, ' ')
-            .replace(/\s{2,}/g, ' ')
-            .trim();
-
-          // Ignora linhas puramente contábeis/internas da fatura Nubank
-          if (
-            /Pagamento em \d{2}/i.test(rawBlock) ||
-            /Cr[ée]dito de (?:rotativo|parcelamento)/i.test(rawBlock) ||
-            /Estorno de juros/i.test(rawBlock) ||
-            /Encerramento de d[íi]vida/i.test(rawBlock) ||
-            /Saldo em rotativo/i.test(rawBlock) ||
-            /IOF Complementar por renegocia[çc][ãa]o/i.test(rawBlock) ||
-            /^(?:IOF|Juros) de rotativo/i.test(rawBlock)
-          ) {
-            currentTx = null;
-            return;
-          }
-
-          // Pega apenas a parte principal antes de "Total a pagar:" (que detalha juros/IOF de Pix no crédito/parcelamento)
-          const mainPart = rawBlock.split(/Total a pagar:/i)[0].trim();
-          const moneyMatches = mainPart.match(moneyRe);
-
-          if (moneyMatches && moneyMatches.length > 0) {
-            const firstMoney = moneyMatches[0];
-            const totalVal = parseFlexibleCurrency(firstMoney.replace(/[–—]/g, '-'));
-
-            // Extrai últimos 4 dígitos do cartão se presentes (ex: 8920, 7814, 0216, 6045)
-            const cardDigitsMatch = mainPart.match(/\b(\d{4})\b/);
-            const cardToken = cardDigitsMatch ? cardDigitsMatch[1] : defaultCard;
-
-            // Limpa a descrição mantendo o nome do estabelecimento intacto
-            let desc = mainPart
-              .replace(firstMoney, '')
-              .replace(/\b\d{4}\b/g, ' ')
-              .replace(/\s+-[\s]*$/, '')
-              .replace(/\s{2,}/g, ' ')
-              .trim();
-
-            // Detecta parcela (ex: "Parcela 3/6" -> "3/6")
-            let instFormatted = '1x';
-            const parcMatch = desc.match(/(?:-\s*)?Parcela\s+(\d{1,2})\s*\/\s*(\d{1,2})/i);
-            if (parcMatch) {
-              instFormatted = `${parseInt(parcMatch[1], 10)}/${parseInt(parcMatch[2], 10)}`;
-              desc = desc.replace(parcMatch[0], ' ').replace(/\s{2,}/g, ' ').replace(/[\-\s]+$/, '').trim();
-            }
-
-            // Corrige ordem invertida do NuPay quando extraído fora de ordem (ex: "NuPay iFood -" -> "iFood - NuPay")
-            if (/^NuPay\s+iFood\s*-?$/i.test(desc)) {
-              desc = 'iFood - NuPay';
-            } else if (/^iFood\s*-\s*NuPay$/i.test(desc)) {
-              desc = 'iFood - NuPay';
-            }
-
-            // Se estiver na seção de Pagamentos e Financiamentos e for transferência Pix no crédito
-            if (inPaymentsSection && !/Parcelamento|IOF|Juros/i.test(desc)) {
-              desc = `Pix no Crédito - ${desc}`;
-            }
-
-            // Identifica o titular do cartão adicional no texto para facilitar a divisão no wizard
-            if (currentHolder !== 'Alisson' && !desc.toLowerCase().includes(currentHolder.toLowerCase())) {
-              desc = `${desc} [${currentHolder}]`;
-            }
-
-            registerParsedEntry(currentTx.dateFormatted, cardToken, desc, instFormatted, totalVal);
-          }
-          currentTx = null;
-        };
-
-        for (const line of txLines) {
-          // Ignora cabeçalhos e rodapés repetidos de página do Nubank
-          if (
-            /^TRANSA[ÇC][ÕO]ES DE\s+\d{2}\s+[A-Z]{3}/i.test(line) ||
-            /^ALISSON CONTI NUNES$/i.test(line) ||
-            /^FATURA\s+\d{2}\s+[A-Z]{3}\s+\d{4}$/i.test(line) ||
-            /^EMISS[ÃA]O E ENVIO\s+\d{2}\s+[A-Z]{3}\s+\d{4}$/i.test(line) ||
-            /^\d{1,2}\s*de\s*\d{1,2}$/i.test(line) ||
-            /^[กบΠ☑]+$/i.test(line)
-          ) {
-            continue;
-          }
-
-          // Detecta cabeçalho de seção do titular principal (ex: "Alisson Conti Nunes R$ 2.876,13")
-          if (/^Alisson Conti Nunes\s+R\$/i.test(line)) {
-            flushNubankTx();
-            currentHolder = 'Alisson';
-            inPaymentsSection = false;
-            continue;
-          }
-
-          // Detecta seção de cartão adicional (ex: "Compras de Emillyn N Santos")
-          const subHolderMatch = line.match(/^Compras de\s+([A-Za-zÀ-ÿ]+)/i);
-          if (subHolderMatch) {
-            flushNubankTx();
-            currentHolder = subHolderMatch[1];
-            inPaymentsSection = false;
-            continue;
-          }
-
-          // Detecta seção "Pagamentos e Financiamentos"
-          if (/^Pagamentos e Financiamentos/i.test(line)) {
-            flushNubankTx();
-            currentHolder = 'Alisson';
-            inPaymentsSection = true;
-            continue;
-          }
-
-          // Encerra leitura ao chegar nos textos legais do Banco Central no final da última página
-          if (/Em cumprimento [àa] regula[çc][ãa]o do Banco Central/i.test(line)) {
-            flushNubankTx();
-            break;
-          }
-
-          // Caso especial da pág. 10 onde duas datas iguais ("19 NOV") aparecem agrupadas antes das descrições
-          const multiDateMatch = line.match(/^(\d{2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ))\s+(\d{2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ))\s*(.*)$/i);
-          if (multiDateMatch) {
-            flushNubankTx();
-            const d1 = multiDateMatch[1].toUpperCase().replace(/\s+/, '/');
-            currentTx = {
-              dateFormatted: d1,
-              raw: multiDateMatch[3] || ''
-            };
-            continue;
-          }
-
-          const dMatch = line.match(dateStartRe);
-          if (dMatch) {
-            flushNubankTx();
-            const day = dMatch[1].padStart(2, '0');
-            const mAbbr = monthNameMap[dMatch[2].toUpperCase()] || dMatch[2].toUpperCase();
-            currentTx = {
-              dateFormatted: `${day}/${mAbbr}`,
-              raw: dMatch[3] || ''
-            };
-          } else if (currentTx) {
-            // Se já fechou um valor monetário na transação atual e aparece outra transação sem data na mesma data (caso pág. 10)
-            if (
-              moneyRe.test(currentTx.raw.split(/Total a pagar:/i)[0]) &&
-              moneyRe.test(line) &&
-              !/Total a pagar:/i.test(line) &&
-              !/^[•\-\*]/.test(line)
-            ) {
-              const prevDate = currentTx.dateFormatted;
-              flushNubankTx();
-              currentTx = {
-                dateFormatted: prevDate,
-                raw: line
-              };
-            } else {
-              currentTx.raw += ' ' + line;
-            }
-          }
-        }
-        flushNubankTx();
-
-        lastImportedDuplicateLines = duplicateSummary;
-        return results;
-      }
-
-      if (isStructuredDelimited) {
-        const sep = hasSemicolon ? ';' : '\t';
-        rawLines.forEach((rawLine, lineIdx) => {
-          let line = rawLine.replace(/^__PAGE_\d+__\s*/, '').trim();
-          if (line.startsWith('"') && line.endsWith('"') && (line.match(/"/g) || []).length === 2) {
-            line = line.slice(1, -1);
-          }
-          const cols = line.split(sep).map(c => c.replace(/^"+|"+$/g, '').trim());
-          if (cols.length < 2) return;
-
-          const joinedHeader = cols.join(' ').toLowerCase();
-          if (lineIdx === 0 && (joinedHeader.includes('descri') || joinedHeader.includes('valor') || joinedHeader.includes('data') || joinedHeader.includes('title') || joinedHeader.includes('amount'))) {
-            return;
-          }
-
-          let dateFormatted = '';
-          let dateColIdx = -1;
-          for (let i = 0; i < cols.length; i++) {
-            const c = cols[i];
-            const m1 = c.match(/^(\d{1,2})\s*[\/\-\.]\s*([A-Za-zÀ-ÿ]{3,9}|\d{1,2})(?:\s*[\/\-\.]\s*\d{2,4})?$/);
-            const mIso = c.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-            if (m1) {
-              const d = m1[1].padStart(2, '0');
-              const mRaw = m1[2].toUpperCase();
-              const mAbbr = monthNameMap[mRaw] || (/^\d{1,2}$/.test(mRaw) ? monthAbbrs[parseInt(mRaw, 10) - 1] : '');
-              if (mAbbr) {
-                dateFormatted = `${d}/${mAbbr}`;
-                dateColIdx = i;
-                break;
-              }
-            } else if (mIso) {
-              const mAbbr = monthAbbrs[parseInt(mIso[2], 10) - 1];
-              if (mAbbr) {
-                dateFormatted = `${mIso[3]}/${mAbbr}`;
-                dateColIdx = i;
-                break;
-              }
-            }
-          }
-          if (!dateFormatted) return;
-
-          let totalVal = NaN;
-          let valColIdx = -1;
-          for (let i = cols.length - 1; i >= 0; i--) {
-            if (i === dateColIdx) continue;
-            const candidate = parseFlexibleCurrency(cols[i]);
-            if (!isNaN(candidate) && (cols[i].includes(',') || cols[i].includes('.') || cols[i].includes('R$'))) {
-              totalVal = candidate;
-              valColIdx = i;
-              break;
-            }
-          }
-          if (isNaN(totalVal)) return;
-
-          let cardNum = defaultCard;
-          let cardColIdx = -1;
-          for (let i = 0; i < cols.length; i++) {
-            if (i === dateColIdx || i === valColIdx) continue;
-            if (/^\d{4}$/.test(cols[i])) {
-              cardNum = cols[i];
-              cardColIdx = i;
-              break;
-            }
-          }
-
-          let instFormatted = '1x';
-          let instColIdx = -1;
-          for (let i = 0; i < cols.length; i++) {
-            if (i === dateColIdx || i === valColIdx || i === cardColIdx) continue;
-            const instM = cols[i].match(/^(?:parcela\s*)?(\d{1,2})\s*\/\s*(\d{1,2})$/i);
-            if (instM && parseInt(instM[2], 10) >= parseInt(instM[1], 10) && parseInt(instM[2], 10) <= 48) {
-              instFormatted = `${parseInt(instM[1], 10)}/${parseInt(instM[2], 10)}`;
-              instColIdx = i;
-              break;
-            }
-          }
-
-          const descParts = [];
-          for (let i = 0; i < cols.length; i++) {
-            if ([dateColIdx, valColIdx, cardColIdx, instColIdx].includes(i)) continue;
-            if (cols[i]) descParts.push(cols[i]);
-          }
-          let desc = descParts.join(' - ').trim();
-
-          if (instFormatted === '1x') {
-            const inlineInst = desc.match(/(?:-\s*)?(?:parcela\s*)?(\d{1,2})\s*\/\s*(\d{1,2})\b/i);
-            if (inlineInst && parseInt(inlineInst[2], 10) >= parseInt(inlineInst[1], 10) && parseInt(inlineInst[2], 10) <= 48) {
-              instFormatted = `${parseInt(inlineInst[1], 10)}/${parseInt(inlineInst[2], 10)}`;
-              desc = desc.replace(inlineInst[0], '').replace(/[\-\s]+$/, '').trim();
-            }
-          }
-
-          registerParsedEntry(dateFormatted, cardNum, desc, instFormatted, totalVal);
-        });
-
-        lastImportedDuplicateLines = duplicateSummary;
-        return results;
-      }
-
-      let currentCardDigits = defaultCard;
-      let currentPage = null;
-
-      const dateStartRegex = /^(?:__PAGE_(\d+)__\s*)?(\d{1,2})\s*[\/\-\.]\s*([A-Za-zÀ-ÿ]{3,9}|\d{1,2})(?:\s*[\/\-\.]\s*\d{2,4})?\b\s*(.*)$/i;
-      const amountEndRegex = /([\-–—]?\s*(?:R\$\s*)?[\-–—]?\s*\d{1,3}(?:\.\d{3})*,\d{2}|[\-–—]?\s*(?:R\$\s*)?[\-–—]?\s*\d+\.\d{2})\s*$/i;
-
-      const mergedBlocks = [];
-      let activeBlock = null;
-
-      rawLines.forEach(rawLine => {
-        const pageMatch = rawLine.match(/^__PAGE_(\d+)__\s*(.*)$/);
-        const pageNum = pageMatch ? pageMatch[1] : '1';
-        const line = (pageMatch ? pageMatch[2] : rawLine).trim();
-        if (!line) return;
-
-        if (currentPage !== null && pageNum !== currentPage) {
-          currentCardDigits = defaultCard;
-        }
-        currentPage = pageNum;
-
-        const cardHeaderMatch = line.match(/(?:final|cart[aã]o|titular|adicional|virtual)[^\d]{0,20}(\d{4})\b/i);
-        if (cardHeaderMatch && !amountEndRegex.test(line)) {
-          currentCardDigits = cardHeaderMatch[1];
-          return;
+        if (ignoreLineKeywords.some(kw => upperLine.includes(kw) && !dateStartRegex.test(line))) {
+          continue;
         }
 
         const dateMatch = line.match(dateStartRegex);
-        if (dateMatch) {
-          const day = dateMatch[2].padStart(2, '0');
-          const mRaw = dateMatch[3].toUpperCase();
-          const mAbbr = monthNameMap[mRaw] || (/^\d{1,2}$/.test(mRaw) ? monthAbbrs[parseInt(mRaw, 10) - 1] : '');
+        if (!dateMatch) continue;
 
-          if (mAbbr && parseInt(day, 10) >= 1 && parseInt(day, 10) <= 31) {
-            if (activeBlock) mergedBlocks.push(activeBlock);
-            activeBlock = {
-              dateFormatted: `${day}/${mAbbr}`,
-              cardDigits: currentCardDigits,
-              text: dateMatch[4].trim()
-            };
-            return;
+        const rawDate = dateMatch[1].replace(/\s+/g, '');
+        let remainder = line.slice(dateMatch[0].length).trim();
+
+        let rawAmount = '';
+        const endAmtMatch = remainder.match(amountEndRegex);
+        if (endAmtMatch) {
+          rawAmount = endAmtMatch[1];
+          remainder = remainder.slice(0, remainder.length - endAmtMatch[0].length).trim();
+        } else {
+          const allAmts = remainder.match(amountAnywhereRegex);
+          if (allAmts && allAmts.length > 0) {
+            rawAmount = allAmts[allAmts.length - 1];
+            const lastIdx = remainder.lastIndexOf(rawAmount);
+            remainder = remainder.slice(0, lastIdx).trim();
           }
         }
 
-        if (activeBlock) {
-          if (/^(?:R\$\s*)?[\-–—]?\s*\d{1,3}(?:\.\d{3})*,\d{2}$/i.test(line) && !amountEndRegex.test(activeBlock.text)) {
-            activeBlock.text += ' ' + line;
-            mergedBlocks.push(activeBlock);
-            activeBlock = null;
-          } else if (
-            !amountEndRegex.test(activeBlock.text) &&
-            !/^(total|subtotal|resumo|limite|fatura|vencimento|emiss[aã]o|p[aá]gina)/i.test(line)
-          ) {
-            activeBlock.text += ' ' + line;
-          } else {
-            mergedBlocks.push(activeBlock);
-            activeBlock = null;
-          }
-        }
-      });
+        if (!rawAmount) continue;
 
-      if (activeBlock) mergedBlocks.push(activeBlock);
+        remainder = remainder
+          .replace(/^[\|\-\–\•\*\:\;\s]+/, '')
+          .replace(/[\|\-\–\•\*\:\;\s]+$/, '')
+          .replace(/\bR\$\s*$/i, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
 
-      mergedBlocks.forEach(block => {
-        const valMatch = block.text.match(amountEndRegex);
-        if (!valMatch) return;
-
-        const rawValClean = valMatch[1].replace(/[–—]/g, '-');
-        const totalVal = parseFlexibleCurrency(rawValClean);
-        if (isNaN(totalVal)) return;
-
-        let body = block.text.slice(0, valMatch.index).trim();
-        let cardNum = block.cardDigits || defaultCard;
-
-        const leadingCard = body.match(/^(?:[•\*\.]{2,4}\s*)?(\d{4})\s+(.*)$/);
-        if (leadingCard) {
-          cardNum = leadingCard[1];
-          body = leadingCard[2].trim();
-        }
-
-        let instFormatted = '1x';
-        const instRegex = /(?:-\s*)?(?:parcela\s*)?(\d{1,2})\s*\/\s*(\d{1,2})(?!\s*\/\s*\d)/i;
-        const instMatch = body.match(instRegex);
+        let inst = '1x';
+        const instMatch = remainder.match(/(?:\bPARC(?:ELA)?\s*|\b|\()(\d{1,2}\s*\/\s*\d{1,2})(?:\)|\b)/i);
         if (instMatch) {
-          const curP = parseInt(instMatch[1], 10);
-          const totP = parseInt(instMatch[2], 10);
-          if (totP > 1 && totP <= 48 && curP >= 1 && curP <= totP) {
-            instFormatted = `${curP}/${totP}`;
-            body = body.replace(instMatch[0], ' ').replace(/\s{2,}/g, ' ').replace(/[\-\s]+$/, '').trim();
+          const [p1, p2] = instMatch[1].split('/').map(n => parseInt(n.trim(), 10));
+          if (p1 >= 1 && p2 >= 2 && p1 <= p2 && p2 <= 48) {
+            inst = `${p1}/${p2}`;
+            remainder = remainder.replace(instMatch[0], ' ').replace(/\s{2,}/g, ' ').trim();
           }
         }
 
-        registerParsedEntry(block.dateFormatted, cardNum, body, instFormatted, totalVal);
+        remainder = remainder.replace(/\s+[A-Z]{2}\s*$/, '').trim();
+        if (!remainder || remainder.length < 2) continue;
+
+        const upperDesc = remainder.toUpperCase();
+        if (ignorePayments && (
+          upperDesc.includes('PAGAMENTO EM') ||
+          upperDesc.includes('PAGAMENTO RECEBIDO') ||
+          upperDesc.includes('PAGTO FATURA') ||
+          upperDesc.includes('PAGAMENTO FATURA') ||
+          upperDesc.includes('SALDO ANTERIOR')
+        )) {
+          continue;
+        }
+
+        let cleanAmt = rawAmount.replace(/R\$/gi, '').replace(/\s+/g, '');
+        if (cleanAmt.endsWith('-')) cleanAmt = '-' + cleanAmt.slice(0, -1);
+        else if (cleanAmt.endsWith('+')) cleanAmt = cleanAmt.slice(0, -1);
+        const numericVal = parseFlexibleCurrency(cleanAmt);
+        if (isNaN(numericVal) || numericVal === 0) continue;
+
+        const formattedVal = numericVal.toFixed(2).replace('.', ',');
+        const canonDate = formatCanonicalDateDDMMM(rawDate);
+        results.push({
+          canonDate,
+          isoDate: parsePlanilhaDate(canonDate, refYear),
+          cardStr: activeCard,
+          desc: remainder,
+          finalInst: inst,
+          numericVal,
+          formattedLine: `${canonDate}; ${activeCard}; ${remainder}; ${inst}; ${formattedVal}`
+        });
+      }
+
+      return results;
+    }
+
+    function smartParseAnyInvoiceInput(rawText, options = {}) {
+      lastImportedRawCache = { rawText, options };
+      lastImportedDuplicateLines = [];
+
+      const lines = String(rawText || '')
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean);
+
+      if (lines.length === 0) return [];
+
+      const dedupeExisting = options.dedupeExisting !== undefined
+        ? options.dedupeExisting
+        : (document.getElementById('import-dedupe-existing-chk')?.checked ?? true);
+
+      let structured = smartParseStructuredRows(lines, options);
+      let candidates = (structured && structured.length > 0)
+        ? structured
+        : smartParseUnstructuredLines(lines, options);
+
+      const acceptedLines = [];
+      const seenInBatch = new Set();
+
+      candidates.forEach(item => {
+        const batchKey = `${item.isoDate}|${normalizeDescForDedupe(item.desc)}|${item.numericVal.toFixed(2)}`;
+        if (seenInBatch.has(batchKey)) {
+          lastImportedDuplicateLines.push(`${item.formattedLine} (duplicado no mesmo arquivo)`);
+          return;
+        }
+        seenInBatch.add(batchKey);
+
+        if (dedupeExisting && isExpenseAlreadyInDatabase(item.isoDate, item.cardStr, item.desc, item.numericVal)) {
+          lastImportedDuplicateLines.push(item.formattedLine);
+          return;
+        }
+
+        acceptedLines.push(item.formattedLine);
       });
 
-      lastImportedDuplicateLines = duplicateSummary;
-      return results;
+      return acceptedLines;
     }
 
     function startInteractiveDivisionWizard() {
       let raw = document.getElementById('import-raw-textarea').value.trim();
       if (!raw) {
-        showToast('Anexe um PDF/Print ou cole os lançamentos da fatura.', 'error');
+        showToast('Anexe um PDF/Print/CSV ou cole os lançamentos da fatura.', 'error');
         return;
       }
 
-      const refYear = document.getElementById('import-year-select')?.value || '2026';
-      const defaultCard = document.getElementById('import-card-select')?.value || 'Cartão 1';
-
-      const initialLines = raw.split('\n').map(l => l.trim()).filter(Boolean);
-      const needsReorg = initialLines.some(l => !isAlreadyCanonicalLine(l));
-      if (needsReorg) {
-        const normalized = smartParseAnyInvoiceInput(raw, { sourceType: 'TEXT' });
-        if (normalized.length > 0) {
-          raw = normalized.join('\n');
+      const rawLinesCheck = raw.split('\n').map(l => l.trim()).filter(Boolean);
+      const needsAutoReorg = rawLinesCheck.some(l => !isAlreadyCanonicalLine(l));
+      if (needsAutoReorg) {
+        const reorganized = smartParseAnyInvoiceInput(raw, { sourceType: 'TEXT' });
+        if (reorganized.length > 0) {
+          raw = reorganized.join('\n');
           document.getElementById('import-raw-textarea').value = raw;
           updateImportPreviewSummary();
+        } else if (lastImportedDuplicateLines.length > 0) {
+          document.getElementById('import-raw-textarea').value = '';
+          updateImportPreviewSummary();
+          showToast(`Todos os ${lastImportedDuplicateLines.length} lançamentos detectados já estão cadastrados no sistema!`, 'success');
+          return;
         }
       }
 
+      const defaultCard = document.getElementById('import-card-select').value;
+      const refYear = document.getElementById('import-year-select').value;
       const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
-      const parsed = [];
+      const queue = [];
 
-      lines.forEach(line => {
-        const parts = line.includes(';') ? line.split(';').map(p => p.trim()) : line.split('\t').map(p => p.trim());
-        if (parts.length >= 5) {
-          const dateRaw = parts[0];
-          const cardToken = parts[1];
-          const desc = parts[2];
-          const parcRaw = parts[3].toLowerCase().replace('x', '').trim();
-          const valRaw = parts[4];
+      lines.forEach((line, idx) => {
+        const parts = line.includes(';')
+          ? line.split(';').map(p => p.trim())
+          : line.split('\t').map(p => p.trim());
 
-          let installments = 1;
-          let parcelSuffix = '';
-          if (parcRaw.includes('/')) {
-            const [curP, totP] = parcRaw.split('/').map(n => parseInt(n, 10));
-            if (totP && curP) {
-              installments = Math.max(1, totP - curP + 1);
-              parcelSuffix = ` (${curP}/${totP})`;
-            }
-          } else {
-            installments = parseInt(parcRaw, 10) || 1;
-          }
+        if (parts.length < 5) return;
 
-          const totalAmount = parseFlexibleCurrency(valRaw);
-          if (desc && !isNaN(totalAmount) && totalAmount !== 0) {
-            parsed.push({
-              date: parsePlanilhaDate(dateRaw, refYear),
-              card: resolveCardLabel(cardToken, defaultCard),
-              description: `${desc}${parcelSuffix}`,
-              installments,
-              totalAmount
-            });
-          }
+        const isoDate = parsePlanilhaDate(parts[0], refYear);
+        const cardName = resolveCardLabel(parts[1], defaultCard);
+        const desc = parts[2] || `Compra ${idx + 1}`;
+        const instRaw = (parts[3] || '1x').toLowerCase();
+        const monthVal = parseFlexibleCurrency(parts[4]);
+
+        if (isNaN(monthVal) || monthVal === 0) return;
+
+        let remainingInst = 1;
+        let instLabel = 'À vista (1x)';
+        if (instRaw.includes('/')) {
+          const [curStr, totStr] = instRaw.split('/');
+          const cur = parseInt(curStr, 10) || 1;
+          const tot = parseInt(totStr, 10) || 1;
+          remainingInst = Math.max(1, tot - cur + 1);
+          instLabel = `Parcela ${cur}/${tot} (restam ${remainingInst} meses no sistema)`;
+        } else {
+          const xMatch = instRaw.match(/(\d+)/);
+          const xVal = xMatch ? parseInt(xMatch[1], 10) : 1;
+          remainingInst = Math.max(1, xVal);
+          instLabel = remainingInst > 1 ? `${remainingInst}x sem juros` : 'À vista (1x)';
         }
+
+        queue.push({
+          date: isoDate,
+          card: cardName,
+          description: desc,
+          monthlyAmount: monthVal,
+          totalAmount: Number((monthVal * remainingInst).toFixed(2)),
+          installments: remainingInst,
+          instLabel
+        });
       });
 
-      if (parsed.length === 0) {
-        showToast('Nenhum lançamento válido encontrado. Clique em "Reorganizar texto colado" ou verifique o formato.', 'error');
+      if (queue.length === 0) {
+        showToast('Nenhuma linha válida encontrada. Use o formato: Data; Cartão; Descrição; Parcela; Valor', 'error');
         return;
       }
 
-      if (pendingUploadedInvoiceFile) {
-        const targetYM = parsed[0].date.slice(0, 7) || state.selectedMonth;
-        state.invoiceFiles[targetYM] = pendingUploadedInvoiceFile;
-        pendingUploadedInvoiceFile = null;
-        saveAllData(false);
-        showToast(`Fatura anexada para download exclusivo da Emillyn (${formatMonthLabel(targetYM)})!`, 'success');
-      }
-
-      state.wizardQueue = parsed;
-      state.wizardDecisions = new Array(parsed.length).fill(null);
+      state.wizardQueue = queue;
+      state.wizardDecisions = new Array(queue.length).fill(null);
       state.wizardIndex = 0;
 
       document.getElementById('import-step-1').classList.add('hidden');
       document.getElementById('import-step-2').classList.remove('hidden');
-      renderWizardCurrentItem();
+      renderWizardStep();
       refreshIcons();
     }
 
-    function renderWizardCurrentItem() {
+    function renderWizardStep() {
       const total = state.wizardQueue.length;
       const idx = state.wizardIndex;
       const item = state.wizardQueue[idx];
+      const existingDecision = state.wizardDecisions[idx];
 
       document.getElementById('wizard-progress-text').textContent = `Item ${idx + 1} de ${total}`;
       document.getElementById('wizard-progress-bar').style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
@@ -4899,57 +4810,93 @@
         prevBtn.classList.toggle('hidden', idx === 0);
       }
 
-      const isRefund = item.totalAmount < 0;
       document.getElementById('wizard-item-date').textContent = `${formatDateBR(item.date)} • ${item.card}`;
       document.getElementById('wizard-item-desc').textContent = item.description;
-      document.getElementById('wizard-item-inst').textContent = item.installments > 1 ? `Parcelado (${item.installments}x restantes)` : 'À vista (1x)';
+      document.getElementById('wizard-item-inst').textContent = item.instLabel;
 
+      const amtInput = document.getElementById('wizard-item-amount-input');
+      if (amtInput) {
+        amtInput.value = Number(item.monthlyAmount).toFixed(2);
+      }
+      updateWizardAmountDisplayState(item);
+
+      const initialSelectedIds = existingDecision && Array.isArray(existingDecision.participants)
+        ? existingDecision.participants
+        : state.users.filter(u => u.isCore).map(u => u.id);
+
+      state.wizardSplitMode = (existingDecision && existingDecision.splitType === 'CUSTOM') ? 'CUSTOM' : 'EQUAL';
+      state.wizardLockedUsers = {};
+      if (state.wizardSplitMode === 'CUSTOM' && existingDecision && existingDecision.customMonthlySplits) {
+        initialSelectedIds.forEach(uid => { state.wizardLockedUsers[uid] = true; });
+      }
+      updateWizardSplitModeButtons();
+
+      const customMap = (state.wizardSplitMode === 'CUSTOM' && existingDecision && existingDecision.customMonthlySplits)
+        ? existingDecision.customMonthlySplits
+        : {};
+      renderWizardParticipantsGrid(initialSelectedIds, customMap);
+      updateWizardSummary();
+    }
+
+    function updateWizardAmountDisplayState(item) {
+      const isRefund = item.monthlyAmount < 0;
+      const amtInput = document.getElementById('wizard-item-amount-input');
+      const amtLabel = document.getElementById('wizard-item-amount-label');
       const refundBadge = document.getElementById('wizard-item-refund-badge');
-      const amountLabel = document.getElementById('wizard-item-amount-label');
-      const amountEl = document.getElementById('wizard-item-amount');
-      if (refundBadge) refundBadge.classList.toggle('hidden', !isRefund);
-      if (amountLabel) amountLabel.textContent = isRefund ? 'Valor do Reembolso / Desconto' : 'Valor Total';
-      amountEl.textContent = formatBRL(item.totalAmount);
-      amountEl.className = isRefund
-        ? 'font-display text-2xl font-extrabold text-cyan-700 tabular-nums'
-        : 'font-display text-2xl font-extrabold text-slate-900 tabular-nums';
+      const remHint = document.getElementById('wizard-item-total-remaining-hint');
 
-      const savedDecision = state.wizardDecisions[idx];
-      if (savedDecision && !savedDecision.skipped) {
-        state.wizardSplitMode = savedDecision.splitType || 'EQUAL';
-        state.wizardLockedUsers = {};
-        if (state.wizardSplitMode === 'CUSTOM' && savedDecision.participants) {
-          savedDecision.participants.forEach(uid => { state.wizardLockedUsers[uid] = true; });
+      if (amtLabel) {
+        amtLabel.textContent = isRefund ? 'Valor do Reembolso / Desconto (Editável)' : 'Valor da Parcela no Mês (Editável)';
+      }
+      if (amtInput) {
+        amtInput.className = `w-28 text-right font-display text-xl font-extrabold ${isRefund ? 'text-cyan-700' : 'text-slate-900'} tabular-nums bg-transparent focus:outline-none`;
+      }
+      if (refundBadge) {
+        refundBadge.classList.toggle('hidden', !isRefund);
+      }
+      if (remHint) {
+        if (item.installments > 1) {
+          remHint.classList.remove('hidden');
+          remHint.textContent = `Total nos ${item.installments} meses restantes: ${formatBRL(item.totalAmount)}`;
+        } else {
+          remHint.classList.add('hidden');
         }
-        updateWizardSplitModeButtons();
-        renderWizardParticipantsGrid(savedDecision.participants || [], savedDecision.customSplits || {});
-      } else {
-        state.wizardSplitMode = 'EQUAL';
+      }
+    }
+
+    function handleWizardAmountEdit(rawVal) {
+      const item = state.wizardQueue[state.wizardIndex];
+      if (!item) return;
+
+      const parsed = parseFloat(rawVal);
+      if (isNaN(parsed)) return;
+
+      item.monthlyAmount = Number(parsed.toFixed(2));
+      item.totalAmount = Number((item.monthlyAmount * item.installments).toFixed(2));
+      updateWizardAmountDisplayState(item);
+
+      if (state.wizardSplitMode === 'CUSTOM') {
+        const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
         state.wizardLockedUsers = {};
-        updateWizardSplitModeButtons();
-        let defaultSelected = state.users.filter(u => u.isCore).map(u => u.id);
-        if (/\[Emillyn\]/i.test(item.description)) {
-          const emillynUser = state.users.find(u => normalizeText(u.name).includes('emillyn'));
-          if (emillynUser) defaultSelected = [emillynUser.id];
-        }
-        renderWizardParticipantsGrid(defaultSelected, {});
+        const splits = distributeEqualCents(item.monthlyAmount, checked);
+        renderWizardParticipantsGrid(checked, splits);
       }
       updateWizardSummary();
     }
 
     function setWizardSplitMode(mode) {
       const item = state.wizardQueue[state.wizardIndex];
-      const currentChecked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
+      const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
       state.wizardLockedUsers = {};
 
       let initialSplits = {};
-      if (mode === 'CUSTOM' && item && currentChecked.length > 0) {
-        initialSplits = distributeEqualCents(item.totalAmount, currentChecked);
+      if (mode === 'CUSTOM' && item && item.monthlyAmount !== 0 && checked.length > 0) {
+        initialSplits = distributeEqualCents(item.monthlyAmount, checked);
       }
 
       state.wizardSplitMode = mode;
       updateWizardSplitModeButtons();
-      renderWizardParticipantsGrid(currentChecked, initialSplits);
+      renderWizardParticipantsGrid(checked, initialSplits);
       updateWizardSummary();
     }
 
@@ -4967,22 +4914,22 @@
       }
     }
 
-    function renderWizardParticipantsGrid(selectedIds, customSplits = {}) {
+    function renderWizardParticipantsGrid(selectedIds, customMonthlySplits = {}) {
       const grid = document.getElementById('wizard-participants-grid');
       const isCustom = state.wizardSplitMode === 'CUSTOM';
       const item = state.wizardQueue[state.wizardIndex];
-      const totalVal = item ? item.totalAmount : 0;
-      const isNegative = totalVal < 0;
+      const monthTotal = item ? item.monthlyAmount : 0;
+      const isNegative = monthTotal < 0;
 
       grid.innerHTML = state.users.map(u => {
         const checked = selectedIds.includes(u.id);
-        const val = customSplits[u.id] !== undefined ? Number(customSplits[u.id]).toFixed(2) : '';
+        const val = customMonthlySplits[u.id] !== undefined ? Number(customMonthlySplits[u.id]).toFixed(2) : '';
         return `
-          <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ${checked ? (isNegative ? 'border-cyan-400 bg-cyan-50/70' : 'border-emerald-400 bg-emerald-50/70') : 'border-slate-200 bg-white'}">
-            <label class="flex items-center gap-2 cursor-pointer text-xs font-bold flex-1 min-w-0">
+          <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl border ${checked ? (isNegative ? 'border-cyan-400 bg-cyan-50/60' : 'border-emerald-400 bg-emerald-50/60') : 'border-slate-200 bg-white'}">
+            <label class="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
               <input type="checkbox" name="wiz-participant" value="${u.id}" ${checked ? 'checked' : ''} onchange="handleWizardParticipantToggle('${u.id}', this.checked)" class="rounded text-emerald-600 focus:ring-emerald-500" />
-              <span class="w-6 h-6 rounded-full ${u.bg} ${u.text} flex items-center justify-center text-[10px] shrink-0 overflow-hidden">${renderUserAvatarInner(u)}</span>
-              <span class="truncate">${u.name}</span>
+              <span class="w-6 h-6 rounded-full ${u.bg} ${u.text} text-[10px] font-bold flex items-center justify-center shrink-0 overflow-hidden">${renderUserAvatarInner(u)}</span>
+              <span class="text-xs font-bold text-slate-800 truncate">${u.name}</span>
             </label>
             ${isCustom ? `
               <div class="flex items-center gap-1 shrink-0">
@@ -4990,7 +4937,7 @@
                 <input
                   type="number"
                   step="0.01"
-                  ${isNegative ? `min="${totalVal}" max="0"` : `min="0" max="${totalVal}"`}
+                  ${isNegative ? `min="${monthTotal}" max="0"` : `min="0" max="${monthTotal}"`}
                   data-wiz-custom-user="${u.id}"
                   value="${checked ? val : ''}"
                   ${checked ? '' : 'disabled'}
@@ -5007,8 +4954,8 @@
 
     function handleWizardCustomInput(changedUserId) {
       const item = state.wizardQueue[state.wizardIndex];
-      const totalVal = item ? item.totalAmount : 0;
-      const isNegative = totalVal < 0;
+      const totalMonthVal = item ? item.monthlyAmount : 0;
+      const isNegative = totalMonthVal < 0;
       const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
       const changedInp = document.querySelector(`input[data-wiz-custom-user="${changedUserId}"]`);
       if (!changedInp) return;
@@ -5018,12 +4965,12 @@
 
       if (isNegative) {
         if (enteredVal > 0) enteredVal = -Math.abs(enteredVal);
-        if (enteredVal < totalVal) enteredVal = totalVal;
+        if (enteredVal < totalMonthVal) enteredVal = totalMonthVal;
         changedInp.value = enteredVal.toFixed(2);
       } else {
         if (enteredVal < 0) enteredVal = 0;
-        if (enteredVal > totalVal) {
-          enteredVal = totalVal;
+        if (enteredVal > totalMonthVal) {
+          enteredVal = totalMonthVal;
           changedInp.value = enteredVal.toFixed(2);
         }
       }
@@ -5031,7 +4978,7 @@
       state.wizardLockedUsers[changedUserId] = true;
 
       const otherChecked = checked.filter(id => id !== changedUserId);
-      if (otherChecked.length > 0 && totalVal !== 0) {
+      if (otherChecked.length > 0 && totalMonthVal !== 0) {
         let unlockedOthers = otherChecked.filter(id => !state.wizardLockedUsers[id]);
         if (unlockedOthers.length === 0) {
           otherChecked.forEach(id => { delete state.wizardLockedUsers[id]; });
@@ -5046,24 +4993,24 @@
           }, 0);
 
         if (isNegative) {
-          const minAllowedForChanged = Math.min(0, Number((totalVal - lockedOthersSum).toFixed(2)));
+          const minAllowedForChanged = Math.min(0, Number((totalMonthVal - lockedOthersSum).toFixed(2)));
           if (enteredVal < minAllowedForChanged) {
             enteredVal = minAllowedForChanged;
             changedInp.value = enteredVal.toFixed(2);
           }
-          const remaining = Math.min(0, Number((totalVal - lockedOthersSum - enteredVal).toFixed(2)));
+          const remaining = Math.min(0, Number((totalMonthVal - lockedOthersSum - enteredVal).toFixed(2)));
           const redistributed = distributeEqualCents(remaining, unlockedOthers);
           unlockedOthers.forEach(id => {
             const inp = document.querySelector(`input[data-wiz-custom-user="${id}"]`);
             if (inp) inp.value = redistributed[id].toFixed(2);
           });
         } else {
-          const maxAllowedForChanged = Math.max(0, Number((totalVal - lockedOthersSum).toFixed(2)));
+          const maxAllowedForChanged = Math.max(0, Number((totalMonthVal - lockedOthersSum).toFixed(2)));
           if (enteredVal > maxAllowedForChanged) {
             enteredVal = maxAllowedForChanged;
             changedInp.value = enteredVal.toFixed(2);
           }
-          const remaining = Math.max(0, Number((totalVal - lockedOthersSum - enteredVal).toFixed(2)));
+          const remaining = Math.max(0, Number((totalMonthVal - lockedOthersSum - enteredVal).toFixed(2)));
           const redistributed = distributeEqualCents(remaining, unlockedOthers);
           unlockedOthers.forEach(id => {
             const inp = document.querySelector(`input[data-wiz-custom-user="${id}"]`);
@@ -5076,13 +5023,14 @@
     }
 
     function handleWizardParticipantToggle(userId, isChecked) {
+      const item = state.wizardQueue[state.wizardIndex];
       const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
       if (!isChecked) delete state.wizardLockedUsers[userId];
 
       if (state.wizardSplitMode === 'CUSTOM') {
-        const item = state.wizardQueue[state.wizardIndex];
+        const monthTotal = item ? item.monthlyAmount : 0;
         state.wizardLockedUsers = {};
-        const splits = distributeEqualCents(item ? item.totalAmount : 0, checked);
+        const splits = distributeEqualCents(monthTotal, checked);
         renderWizardParticipantsGrid(checked, splits);
       } else {
         renderWizardParticipantsGrid(checked, {});
@@ -5099,7 +5047,8 @@
 
       state.wizardLockedUsers = {};
       const item = state.wizardQueue[state.wizardIndex];
-      const splits = state.wizardSplitMode === 'CUSTOM' && item ? distributeEqualCents(item.totalAmount, ids) : {};
+      const monthTotal = item ? item.monthlyAmount : 0;
+      const splits = state.wizardSplitMode === 'CUSTOM' ? distributeEqualCents(monthTotal, ids) : {};
       renderWizardParticipantsGrid(ids, splits);
       updateWizardSummary();
     }
@@ -5107,12 +5056,12 @@
     function updateWizardSummary() {
       const item = state.wizardQueue[state.wizardIndex];
       const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
-      const sumBox = document.getElementById('wizard-split-summary');
-      const isNegative = item.totalAmount < 0;
+      const summary = document.getElementById('wizard-split-summary');
+      const isNegative = item.monthlyAmount < 0;
 
       if (checked.length === 0) {
-        sumBox.className = 'mt-3 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900';
-        sumBox.textContent = 'Selecione pelo menos 1 pessoa.';
+        summary.className = 'mt-3 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900';
+        summary.textContent = 'Selecione pelo menos 1 pessoa para este lançamento.';
         return;
       }
 
@@ -5122,144 +5071,117 @@
           const inp = document.querySelector(`input[data-wiz-custom-user="${uid}"]`);
           sumCustom += parseFloat(inp?.value) || 0;
         });
-        const diff = Number((item.totalAmount - sumCustom).toFixed(2));
+        const diff = Number((item.monthlyAmount - sumCustom).toFixed(2));
         if (Math.abs(diff) <= 0.02) {
-          sumBox.className = isNegative
+          summary.className = isNegative
             ? 'mt-3 bg-cyan-50 border border-cyan-300 rounded-xl p-3 text-xs text-cyan-950'
             : 'mt-3 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900';
-          sumBox.innerHTML = `${isNegative ? 'Reembolso/Desconto fechado' : 'Soma fechada'}: <strong>${formatBRL(sumCustom)}</strong> de <strong>${formatBRL(item.totalAmount)}</strong>.`;
+          summary.innerHTML = `${isNegative ? 'Reembolso/Desconto fechado' : 'Valor mensal fechado'}: <strong>${formatBRL(sumCustom)}</strong> de <strong>${formatBRL(item.monthlyAmount)}</strong>.`;
         } else {
-          sumBox.className = 'mt-3 bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950';
-          sumBox.innerHTML = `Atribuído: <strong>${formatBRL(sumCustom)}</strong> de <strong>${formatBRL(item.totalAmount)}</strong> • Diferença: <strong>${formatBRL(diff)}</strong>.`;
+          summary.className = 'mt-3 bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950';
+          summary.innerHTML = `Atribuído: <strong>${formatBRL(sumCustom)}</strong> de <strong>${formatBRL(item.monthlyAmount)}</strong> • Falta ajustar <strong>${formatBRL(diff)}</strong>.`;
         }
         return;
       }
 
-      const monthly = item.totalAmount / item.installments;
-      const perPerson = monthly / checked.length;
-      sumBox.className = isNegative
+      const perPersonMonth = item.monthlyAmount / checked.length;
+      summary.className = isNegative
         ? 'mt-3 bg-cyan-50 border border-cyan-300 rounded-xl p-3 text-xs text-cyan-950'
         : 'mt-3 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900';
-      sumBox.innerHTML = `Resultado: <strong>${checked.length} pessoa(s)</strong> selecionada(s) • Cada um ${isNegative ? 'recebe desconto de' : 'paga'} <strong>${formatBRL(perPerson)}/mês</strong>.`;
-    }
-
-    function captureCurrentWizardDraft() {
-      const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
-      const splitType = state.wizardSplitMode;
-      let customSplits = null;
-      if (splitType === 'CUSTOM') {
-        customSplits = {};
-        checked.forEach(uid => {
-          const inp = document.querySelector(`input[data-wiz-custom-user="${uid}"]`);
-          customSplits[uid] = parseFloat(inp?.value) || 0;
-        });
-      }
-      state.wizardDecisions[state.wizardIndex] = {
-        skipped: false,
-        participants: checked,
-        splitType,
-        customSplits
-      };
+      summary.innerHTML = `${isNegative ? 'Desconto/Reembolso' : 'Rateio'} entre <strong>${checked.length} pessoa(s)</strong>: ficará <strong>${formatBRL(perPersonMonth)}</strong>/mês para cada participante selecionado.`;
     }
 
     function wizardPrevItem() {
-      if (state.wizardIndex <= 0) return;
-      captureCurrentWizardDraft();
-      state.wizardIndex--;
-      renderWizardCurrentItem();
-      refreshIcons();
-    }
-
-    function wizardSkipItem() {
-      state.wizardDecisions[state.wizardIndex] = { skipped: true };
-      advanceWizard();
+      if (state.wizardIndex > 0) {
+        state.wizardIndex--;
+        renderWizardStep();
+        refreshIcons();
+      }
     }
 
     function wizardConfirmItem() {
       const checked = Array.from(document.querySelectorAll('input[name="wiz-participant"]:checked')).map(el => el.value);
       if (checked.length === 0) {
-        showToast('Selecione pelo menos 1 participante.', 'error');
+        showToast('Selecione pelo menos 1 participante antes de confirmar.', 'error');
         return;
       }
-
       const item = state.wizardQueue[state.wizardIndex];
       const splitType = state.wizardSplitMode;
       let customSplits = null;
+      let customMonthlySplits = null;
 
       if (splitType === 'CUSTOM') {
         customSplits = {};
-        let sumCustom = 0;
+        customMonthlySplits = {};
+        let sumMonth = 0;
         checked.forEach(uid => {
           const inp = document.querySelector(`input[data-wiz-custom-user="${uid}"]`);
-          const val = parseFloat(inp?.value) || 0;
-          customSplits[uid] = val;
-          sumCustom += val;
+          const mVal = parseFloat(inp?.value) || 0;
+          customMonthlySplits[uid] = mVal;
+          customSplits[uid] = Number((mVal * item.installments).toFixed(2));
+          sumMonth += mVal;
         });
 
-        if (Math.abs(item.totalAmount - sumCustom) > 0.05) {
-          showToast(`A soma (${formatBRL(sumCustom)}) precisa fechar com ${formatBRL(item.totalAmount)}.`, 'error');
+        if (Math.abs(item.monthlyAmount - sumMonth) > 0.05) {
+          showToast(`A soma dos valores (${formatBRL(sumMonth)}) precisa fechar com o valor do mês (${formatBRL(item.monthlyAmount)}).`, 'error');
           return;
         }
       }
 
       state.wizardDecisions[state.wizardIndex] = {
-        skipped: false,
+        id: 'exp-imp-' + Date.now() + '-' + state.wizardIndex,
+        date: item.date,
+        card: item.card,
+        description: item.description,
+        totalAmount: item.totalAmount,
+        installments: item.installments,
         participants: checked,
         splitType,
-        customSplits
+        customSplits,
+        customMonthlySplits
       };
+      advanceWizard();
+    }
 
+    function wizardSkipItem() {
+      state.wizardDecisions[state.wizardIndex] = null;
       advanceWizard();
     }
 
     function advanceWizard() {
       state.wizardIndex++;
       if (state.wizardIndex >= state.wizardQueue.length) {
-        let importedCount = 0;
-        let firstImportedMonth = null;
-
-        state.wizardQueue.forEach((item, i) => {
-          const dec = state.wizardDecisions[i];
-          if (dec && !dec.skipped && dec.participants && dec.participants.length > 0) {
-            state.expenses.push({
-              id: 'exp-imp-' + Date.now() + '-' + i,
-              ...item,
-              participants: dec.participants,
-              splitType: dec.splitType || 'EQUAL',
-              customSplits: dec.customSplits || null
-            });
-            importedCount++;
-            if (!firstImportedMonth) {
-              firstImportedMonth = item.date.slice(0, 7);
-            }
-          }
+        const confirmedItems = state.wizardDecisions.filter(Boolean).map(dec => {
+          const { customMonthlySplits, ...cleanExpense } = dec;
+          return cleanExpense;
         });
 
-        if (importedCount > 0) {
-          saveAllData(true);
+        confirmedItems.forEach(item => state.expenses.push(item));
+
+        if (pendingUploadedInvoiceFile) {
+          const targetMonth = confirmedItems.length > 0
+            ? confirmedItems[0].date.slice(0, 7)
+            : state.selectedMonth;
+          state.invoiceFiles[targetMonth] = pendingUploadedInvoiceFile;
+          pendingUploadedInvoiceFile = null;
         }
+
+        saveAllData(confirmedItems.length > 0);
         closeImportModal();
-        if (firstImportedMonth) {
-          state.selectedMonth = firstImportedMonth;
-        }
         renderCurrentView();
-        showToast(
-          importedCount > 0
-            ? `Importação concluída! ${importedCount} lançamento(s) salvo(s) na nuvem!`
-            : 'Importação finalizada (nenhum item adicionado).',
-          'success'
-        );
+        showToast(`${confirmedItems.length} item(ns) salvo(s) na nuvem com sucesso!`, 'success');
       } else {
-        renderWizardCurrentItem();
+        renderWizardStep();
         refreshIcons();
       }
     }
 
     // ---------------------------------------------------------
-    // MODAL DE CONTROLE DE PARTICIPANTES, AGREGADOS & PINS
+    // GERENCIAR PARTICIPANTES, AGREGADOS & PINS (ADMIN)
     // ---------------------------------------------------------
     function openManagePeopleModal() {
-      renderPeopleListInModal();
+      revealedPinsMap = {};
+      renderPeopleList();
       document.getElementById('people-modal').classList.remove('hidden');
       refreshIcons();
     }
@@ -5270,175 +5192,171 @@
 
     function toggleRevealUserPin(userId) {
       revealedPinsMap[userId] = !revealedPinsMap[userId];
-      renderPeopleListInModal();
+      renderPeopleList();
       refreshIcons();
     }
 
-    function renderPeopleListInModal() {
+    function renderPeopleList() {
       const container = document.getElementById('people-list-container');
       container.innerHTML = state.users.map(u => {
         const isAdmin = u.role === 'ADMIN';
         const isRevealed = !!revealedPinsMap[u.id];
-
-        let statusBadge = '';
-        if (u.blocked) {
-          statusBadge = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Bloqueado</span>';
-        } else if (u.pinConfigured) {
-          statusBadge = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">PIN Ativo</span>';
-        } else {
-          statusBadge = '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Aguardando 1º Acesso</span>';
-        }
-
         return `
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border ${u.blocked ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200 bg-white'}">
-            <div class="flex items-center gap-3">
-              <span class="w-9 h-9 rounded-full ${u.bg} ${u.text} flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden">${renderUserAvatarInner(u)}</span>
-              <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <p class="text-xs sm:text-sm font-bold text-slate-900">${u.name}</p>
-                  ${statusBadge}
+          <div class="p-3.5 rounded-2xl border ${u.blocked ? 'border-rose-300 bg-rose-50/40' : 'border-slate-200 bg-white'} space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-full ${u.bg} ${u.text} font-bold text-xs flex items-center justify-center overflow-hidden">${renderUserAvatarInner(u)}</span>
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <p class="text-xs sm:text-sm font-bold text-slate-900">${u.name}</p>
+                    ${u.blocked ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">Bloqueado</span>' : ''}
+                  </div>
+                  <p class="text-[11px] text-slate-500">
+                    ${isAdmin ? 'Administrador Titular' : (u.isCore ? 'Participante Fixo' : 'Agregado')} •
+                    ${u.pinConfigured
+                      ? `<span class="text-emerald-700 font-semibold">PIN Ativo (${isRevealed ? `<strong>${u.pin}</strong>` : '••••'})</span>`
+                      : '<span class="text-amber-600 font-semibold">Aguardando 1º Acesso</span>'}
+                  </p>
                 </div>
-                <p class="text-[11px] text-slate-500 mt-0.5">
-                  ${isAdmin ? 'Titular / Admin' : (u.isCore ? 'Fixo do Grupo' : 'Agregado')}
-                  ${u.pinConfigured ? ` • PIN: <strong class="font-mono text-slate-800">${isRevealed ? u.pin : '••••'}</strong>` : ' • Sem senha definida'}
-                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${u.pinConfigured ? `
+                  <button type="button" onclick="toggleRevealUserPin('${u.id}')" title="Ver/Ocultar PIN" class="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700">
+                    ${isRevealed ? 'Ocultar' : 'Ver PIN'}
+                  </button>
+                ` : ''}
+
+                ${!isAdmin ? `
+                  <button type="button" onclick="resetUserPin('${u.id}')" class="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200">
+                    Resetar PIN
+                  </button>
+                  <button type="button" onclick="toggleBlockUser('${u.id}')" class="text-[11px] font-semibold px-2.5 py-1 rounded-lg ${u.blocked ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+                    ${u.blocked ? 'Desbloquear' : 'Bloquear'}
+                  </button>
+                  <button type="button" onclick="removeAggregate('${u.id}')" title="Excluir participante" class="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                ` : ''}
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-1.5 justify-end">
-              ${u.pinConfigured ? `
-                <button
-                  type="button"
-                  onclick="toggleRevealUserPin('${u.id}')"
-                  title="${isRevealed ? 'Ocultar PIN' : 'Visualizar PIN'}"
-                  class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition"
-                >
-                  <i data-lucide="${isRevealed ? 'eye-off' : 'eye'}" class="w-3.5 h-3.5"></i>
-                  <span>${isRevealed ? 'Ocultar' : 'Ver PIN'}</span>
-                </button>
-                <button
-                  type="button"
-                  onclick="adminResetUserPin('${u.id}')"
-                  title="Resetar PIN (força o usuário a criar um novo no próximo acesso)"
-                  class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold flex items-center gap-1 transition"
-                >
-                  <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-                  <span>Resetar PIN</span>
-                </button>
-              ` : ''}
-
-              ${!isAdmin ? `
-                <button
-                  type="button"
-                  onclick="adminToggleBlockUser('${u.id}')"
-                  title="${u.blocked ? 'Desbloquear acesso' : 'Bloquear acesso'}"
-                  class="px-2.5 py-1.5 rounded-xl ${u.blocked ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-[11px] font-bold transition"
-                >
-                  ${u.blocked ? 'Desbloquear' : 'Bloquear'}
-                </button>
-                <button
-                  type="button"
-                  onclick="removeAggregate('${u.id}')"
-                  title="Excluir participante"
-                  class="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 transition"
-                >
-                  <i data-lucide="trash-2" class="w-4 h-4"></i>
-                </button>
-              ` : ''}
+            <div class="flex items-center gap-2 pt-1 border-t border-slate-100">
+              <input
+                type="text"
+                maxlength="4"
+                inputmode="numeric"
+                id="admin-set-pin-${u.id}"
+                placeholder="Definir PIN manual (4 dígitos)"
+                class="flex-1 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium"
+              />
+              <button
+                type="button"
+                onclick="adminForceSetPin('${u.id}')"
+                class="px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold rounded-lg transition"
+              >
+                Salvar PIN
+              </button>
             </div>
           </div>
         `;
       }).join('');
     }
 
-    function adminResetUserPin(userId) {
+    function addNewAggregate(e) {
+      e.preventDefault();
+      const nameInput = document.getElementById('new-agg-name');
+      const typeSelect = document.getElementById('new-agg-type');
+      const colorSelect = document.getElementById('new-agg-color');
+      const rawName = nameInput.value.trim();
+      if (!rawName) return;
+
+      const isCore = typeSelect.value === 'CORE';
+      const displayName = isCore ? rawName : `${rawName} (Agregado)`;
+      const palette = COLOR_PALETTES[colorSelect.value] || COLOR_PALETTES.slate;
+      const newUser = {
+        id: 'user_' + Date.now(),
+        name: displayName,
+        role: 'MEMBER',
+        isCore,
+        pin: '',
+        pinConfigured: false,
+        blocked: false,
+        colorName: colorSelect.value,
+        bg: palette.bg,
+        text: palette.text,
+        border: palette.border,
+        hex: palette.hex
+      };
+
+      state.users.push(newUser);
+      saveAllData(false);
+      nameInput.value = '';
+      renderPeopleList();
+      renderCurrentView();
+      refreshIcons();
+      showToast(`${displayName} cadastrado! Ele(a) criará o PIN ao digitar "${rawName}" no login.`, 'success');
+    }
+
+    function resetUserPin(userId) {
       const idx = state.users.findIndex(u => u.id === userId);
       if (idx === -1) return;
       state.users[idx].pin = '';
       state.users[idx].pinConfigured = false;
       delete revealedPinsMap[userId];
       saveAllData(false);
-      renderPeopleListInModal();
+      renderPeopleList();
       refreshIcons();
-      showToast(`PIN de ${state.users[idx].name} resetado! Ele criará um novo PIN no próximo acesso.`, 'success');
+      showToast(`PIN de ${state.users[idx].name} resetado! No próximo login será solicitado um novo PIN.`, 'success');
     }
 
-    function adminToggleBlockUser(userId) {
+    function adminForceSetPin(userId) {
       const idx = state.users.findIndex(u => u.id === userId);
-      if (idx === -1 || state.users[idx].role === 'ADMIN') return;
-      state.users[idx].blocked = !state.users[idx].blocked;
-      saveAllData(false);
-      renderPeopleListInModal();
-      refreshIcons();
-      showToast(
-        state.users[idx].blocked
-          ? `Acesso de ${state.users[idx].name} bloqueado.`
-          : `Acesso de ${state.users[idx].name} liberado!`,
-        'success'
-      );
-    }
-
-    function addNewAggregate(e) {
-      e.preventDefault();
-      const rawName = document.getElementById('new-agg-name').value.trim();
-      const type = document.getElementById('new-agg-type').value;
-      const colorKey = document.getElementById('new-agg-color').value;
-      const palette = COLOR_PALETTES[colorKey] || COLOR_PALETTES.slate;
-
-      if (!rawName) return;
-
-      const exists = state.users.some(u => normalizeText(u.name) === normalizeText(rawName));
-      if (exists) {
-        showToast('Já existe um participante com este nome.', 'error');
+      if (idx === -1) return;
+      const inp = document.getElementById(`admin-set-pin-${userId}`);
+      const val = (inp?.value || '').trim();
+      if (!/^\d{4}$/.test(val)) {
+        showToast('Digite exatamente 4 números para definir o PIN.', 'error');
         return;
       }
-
-      const displayName = type === 'AGGREGATE' ? `${rawName} (Agregado)` : rawName;
-
-      state.users.push({
-        id: 'user-' + Date.now(),
-        name: displayName,
-        role: 'MEMBER',
-        isCore: type === 'CORE',
-        pin: '',
-        pinConfigured: false,
-        blocked: false,
-        colorName: colorKey,
-        ...palette
-      });
-
+      state.users[idx].pin = val;
+      state.users[idx].pinConfigured = true;
+      inp.value = '';
       saveAllData(false);
-      document.getElementById('new-agg-name').value = '';
-      renderPeopleListInModal();
-      renderCurrentView();
+      renderPeopleList();
       refreshIcons();
-      showToast(`${displayName} cadastrado na nuvem! No 1º acesso criará o próprio PIN.`, 'success');
+      showToast(`Novo PIN salvo para ${state.users[idx].name}!`, 'success');
+    }
+
+    function toggleBlockUser(userId) {
+      const idx = state.users.findIndex(u => u.id === userId);
+      if (idx === -1) return;
+      state.users[idx].blocked = !state.users[idx].blocked;
+      saveAllData(false);
+      renderPeopleList();
+      refreshIcons();
+      showToast(state.users[idx].blocked ? 'Acesso bloqueado.' : 'Acesso liberado!', 'success');
     }
 
     function removeAggregate(userId) {
-      const target = state.users.find(u => u.id === userId);
-      if (!target || target.role === 'ADMIN') return;
       state.users = state.users.filter(u => u.id !== userId);
       saveAllData(false);
-      renderPeopleListInModal();
+      renderPeopleList();
       renderCurrentView();
       refreshIcons();
       showToast('Participante removido.', 'success');
     }
 
     // ---------------------------------------------------------
-    // SISTEMA DE TOASTS
+    // NOTIFICAÇÕES TOAST
     // ---------------------------------------------------------
     function showToast(message, type = 'success') {
       const container = document.getElementById('toast-container');
       const toast = document.createElement('div');
-      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-lg text-xs sm:text-sm font-bold text-white transition-all duration-300 ${
-        type === 'error' ? 'bg-rose-600' : 'bg-slate-900 border border-slate-700'
-      }`;
-      toast.innerHTML = `
-        <i data-lucide="${type === 'error' ? 'alert-circle' : 'check-circle-2'}" class="w-4 h-4 ${type === 'error' ? 'text-white' : 'text-emerald-400'}"></i>
-        <span>${message}</span>
-      `;
+      const bg = type === 'error' ? 'bg-rose-600' : 'bg-slate-900';
+      const icon = type === 'error' ? 'alert-circle' : 'check-circle-2';
+      toast.className = `${bg} text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2 pointer-events-auto transition-all duration-300`;
+      toast.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4 ${type === 'error' ? 'text-white' : 'text-emerald-400'}"></i><span>${message}</span>`;
       container.appendChild(toast);
       refreshIcons();
       setTimeout(() => {
