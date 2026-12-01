@@ -765,6 +765,10 @@
                 <input type="checkbox" id="import-ignore-payments-chk" checked onchange="reprocessLastImportedRaw()" class="rounded text-emerald-600 focus:ring-emerald-500" />
                 <span>Ignorar pagamentos da fatura anterior</span>
               </label>
+              <label class="flex items-center gap-2 cursor-pointer text-xs font-semibold text-cyan-800 select-none">
+                <input type="checkbox" id="import-include-financing-chk" checked onchange="reprocessLastImportedRaw()" class="rounded text-cyan-600 focus:ring-cyan-500" />
+                <span>Incluir Pix Crédito / Financiamentos / Estornos</span>
+              </label>
               <label class="flex items-center gap-2 cursor-pointer text-xs font-bold text-indigo-700 select-none">
                 <input type="checkbox" id="import-dedupe-existing-chk" checked onchange="reprocessLastImportedRaw()" class="rounded text-indigo-600 focus:ring-indigo-500" />
                 <span>Ignorar lançamentos já cadastrados</span>
@@ -792,6 +796,8 @@
               <span id="pdf-reading-text">Processando arquivo...</span>
             </div>
           </div>
+
+          <div id="pdf-diagnostic-banner" class="hidden rounded-2xl p-3.5 border text-xs space-y-1"></div>
 
           <div>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
@@ -1314,6 +1320,7 @@
     let distributionChartInstance = null;
     let revealedPinsMap = {};
     let pendingUploadedInvoiceFile = null;
+    let lastDetectedPdfInvoiceTotal = null;
 
     let state = {
       users: [],
@@ -1557,6 +1564,26 @@
       if (t.includes('2') && t.includes('CART')) return 'Cartão 2';
       if (t.includes('1') && t.includes('CART')) return 'Cartão 1';
       return fallbackCard;
+    }
+
+    function detectCardAndOwnerHint(rawText, fallbackCard = 'Cartão 1') {
+      const upper = normalizeText(rawText).toUpperCase();
+      let card = fallbackCard;
+      // Cartões adicionais/secundários (ex: Emillyn final 0216 / 6045 ou menção explícita a Cartão 2)
+      if (
+        upper.includes('CARTAO 2') ||
+        upper.includes('EMILLYN') ||
+        /\b(0216|6045)\b/.test(upper)
+      ) {
+        card = 'Cartão 2';
+      } else if (
+        upper.includes('CARTAO 1') ||
+        upper.includes('ALISSON') ||
+        /\b(8920|7814|7519|0276)\b/.test(upper)
+      ) {
+        card = 'Cartão 1';
+      }
+      return card;
     }
 
     // ---------------------------------------------------------
@@ -3887,15 +3914,33 @@
       pendingUploadedInvoiceFile = null;
       lastImportedRawCache = null;
       lastImportedDuplicateLines = [];
+      lastDetectedPdfInvoiceTotal = null;
       document.getElementById('import-step-1').classList.remove('hidden');
       document.getElementById('import-step-2').classList.add('hidden');
       document.getElementById('pdf-reading-status').classList.add('hidden');
+      const diagBanner = document.getElementById('pdf-diagnostic-banner');
+      if (diagBanner) { diagBanner.classList.add('hidden'); diagBanner.innerHTML = ''; }
       document.getElementById('import-raw-pdf-dump').classList.add('hidden');
       document.getElementById('toggle-raw-pdf-btn').classList.add('hidden');
       const ignBox = document.getElementById('import-ignored-duplicates-box');
       if (ignBox) { ignBox.classList.add('hidden'); ignBox.textContent = ''; }
       document.getElementById('import-modal').classList.remove('hidden');
       updateImportPreviewSummary();
+      refreshIcons();
+    }
+
+    function showPdfDiagnosticBanner(type, title, details) {
+      const banner = document.getElementById('pdf-diagnostic-banner');
+      if (!banner) return;
+      banner.classList.remove('hidden');
+      if (type === 'success') {
+        banner.className = 'rounded-2xl p-3.5 border border-emerald-300 bg-emerald-50/90 text-emerald-950 text-xs space-y-1';
+      } else if (type === 'warning') {
+        banner.className = 'rounded-2xl p-3.5 border border-amber-300 bg-amber-50/90 text-amber-950 text-xs space-y-1';
+      } else {
+        banner.className = 'rounded-2xl p-3.5 border border-rose-300 bg-rose-50/90 text-rose-950 text-xs space-y-1';
+      }
+      banner.innerHTML = `<div class="font-bold flex items-center gap-1.5"><i data-lucide="${type === 'success' ? 'check-circle-2' : 'alert-circle'}" class="w-4 h-4 shrink-0"></i><span>${title}</span></div><p class="leading-relaxed opacity-90">${details}</p>`;
       refreshIcons();
     }
 
@@ -3985,8 +4030,17 @@
       lines.forEach(line => {
         const parts = line.includes(';') ? line.split(';').map(p => p.trim()) : line.split('\t').map(p => p.trim());
         if (parts.length >= 5) {
-          const monthVal = parseFlexibleCurrency(parts[4]);
-          if (!isNaN(monthVal) && monthVal !== 0) {
+          const parcRaw = parts[3].toLowerCase().replace('x', '').trim();
+          let remInst = 1;
+          if (parcRaw.includes('/')) {
+            const [cP, tP] = parcRaw.split('/').map(n => parseInt(n, 10));
+            if (tP && cP) remInst = Math.max(1, tP - cP + 1);
+          } else {
+            remInst = parseInt(parcRaw, 10) || 1;
+          }
+          const totalVal = parseFlexibleCurrency(parts[4]);
+          if (!isNaN(totalVal) && totalVal !== 0) {
+            const monthVal = totalVal / remInst;
             count++;
             if (monthVal > 0) posSum += monthVal;
             else negSum += monthVal;
@@ -4109,6 +4163,143 @@
       });
     }
 
+    async function ensurePdfJsReady() {
+      if (window.pdfjsLib) {
+        if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+        return window.pdfjsLib;
+      }
+      return null;
+    }
+
+    async function extractPdfTransactions(arrayBuffer, onProgress) {
+      const pdfjsLib = await ensurePdfJsReady();
+      if (!pdfjsLib) {
+        throw new Error('Biblioteca PDF.js não está disponível no navegador. Verifique sua conexão com a internet.');
+      }
+
+      let pdf;
+      try {
+        pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      } catch (openErr) {
+        try {
+          pdfjsLib.GlobalWorkerOptions.workerSrc = '';
+          pdf = await pdfjsLib.getDocument({ data: arrayBuffer, disableWorker: true }).promise;
+        } catch (fallbackErr) {
+          throw new Error('Não foi possível abrir o PDF. Verifique se o arquivo está corrompido ou protegido por senha.');
+        }
+      }
+
+      const pageLineGroups = [];
+      const allLinesFlat = [];
+
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        if (onProgress) onProgress(`Lendo página ${pageNum} de ${pdf.numPages}...`);
+        const page = await pdf.getPage(pageNum);
+        const textContent = await page.getTextContent();
+
+        const sortedItems = [...(textContent.items || [])].sort((a, b) => {
+          const yDiff = b.transform[5] - a.transform[5];
+          if (Math.abs(yDiff) > 4.2) return yDiff;
+          return a.transform[4] - b.transform[4];
+        });
+
+        const rows = [];
+        sortedItems.forEach(item => {
+          const str = String(item.str || '').trim();
+          if (!str) return;
+          const y = item.transform[5];
+          const x = item.transform[4];
+          const lastRow = rows[rows.length - 1];
+          if (lastRow && Math.abs(lastRow.y - y) <= 4.2) {
+            lastRow.parts.push({ x, text: str });
+          } else {
+            rows.push({ y, parts: [{ x, text: str }] });
+          }
+        });
+
+        const pageLines = rows.map(r => {
+          r.parts.sort((a, b) => a.x - b.x);
+          let lineStr = '';
+          for (let i = 0; i < r.parts.length; i++) {
+            const part = r.parts[i];
+            if (i === 0) {
+              lineStr = part.text;
+            } else {
+              const prev = r.parts[i - 1];
+              const gap = part.x - prev.x;
+              lineStr += (gap > 18 ? '  ' : ' ') + part.text;
+            }
+          }
+          return lineStr.trim();
+        }).filter(Boolean);
+
+        pageLineGroups.push({ pageNum, lines: pageLines });
+        allLinesFlat.push(`--- PÁGINA ${pageNum} ---`, ...pageLines);
+      }
+
+      // 1. Detectar ano de referência e valor total da fatura nas primeiras páginas (capa/resumo)
+      let detectedYear = null;
+      let detectedTotalAmount = null;
+      const headerText = pageLineGroups.slice(0, 4).map(p => p.lines.join('\n')).join('\n');
+
+      const dueYearMatch = headerText.match(/(?:VENCIMENTO|FATURA\s+DE|EMISS[AÃ]O|PER[IÍ]ODO)[^\n]{0,40}\b(20\d{2})\b/i)
+        || headerText.match(/\b\d{1,2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\s+(20\d{2})\b/i);
+      if (dueYearMatch) {
+        detectedYear = dueYearMatch[1];
+      }
+
+      const coverTotalMatch = headerText.match(/(?:TOTAL\s+DA\s+FATURA|VALOR\s+TOTAL\s+DA\s+FATURA|PAGAMENTO\s+TOTAL|TOTAL\s+A\s+PAGAR)[^\d\-]{0,30}R\$\s*([\d\.]+,\d{2})/i)
+        || headerText.match(/R\$\s*([\d\.]+,\d{2})\s*(?:VENCIMENTO|FATURA\s+FECHADA|TOTAL)/i);
+      if (coverTotalMatch) {
+        const parsedCov = parseFlexibleCurrency(coverTotalMatch[1]);
+        if (!isNaN(parsedCov) && parsedCov > 0) {
+          detectedTotalAmount = parsedCov;
+        }
+      }
+
+      // 2. Localizar o início da seção real de transações (ignora páginas 1..4 de resumo/parcelamento)
+      const fullLines = pageLineGroups.flatMap(p => p.lines);
+      let startIdx = 0;
+      const txHeaderIdx = fullLines.findIndex(l => {
+        const u = normalizeText(l).toUpperCase();
+        return (
+          u.includes('TRANSACOES DE ') ||
+          u.includes('TRANSAÇÕES DE ') ||
+          u.includes('LANCAMENTOS NACIONAIS') ||
+          u.includes('LANCAMENTOS DA FATURA') ||
+          u.includes('DEMONSTRATIVO DE DESPESAS')
+        );
+      });
+
+      if (txHeaderIdx !== -1) {
+        startIdx = txHeaderIdx;
+      } else {
+        // Fallback: se não houver título explícito, pula até a primeira página que tenha pelo menos 3 datas DD MMM
+        const dateLineRx = /^\d{1,2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b/i;
+        let runningIdx = 0;
+        for (const pg of pageLineGroups) {
+          const dateHits = pg.lines.filter(l => dateLineRx.test(l)).length;
+          if (dateHits >= 3) {
+            startIdx = runningIdx;
+            break;
+          }
+          runningIdx += pg.lines.length;
+        }
+      }
+
+      const transactionScopeLines = fullLines.slice(startIdx);
+
+      return {
+        rawDumpText: allLinesFlat.join('\n'),
+        transactionText: transactionScopeLines.join('\n'),
+        detectedYear,
+        detectedTotalAmount,
+        pageCount: pdf.numPages
+      };
+    }
+
     async function processUploadedInvoiceFile(file) {
       const lowerName = file.name.toLowerCase();
       const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
@@ -4116,6 +4307,8 @@
       const isExcel = /\.(xlsx|xls)$/i.test(lowerName);
       const statusBadge = document.getElementById('pdf-reading-status');
       const statusText = document.getElementById('pdf-reading-text');
+      const diagBanner = document.getElementById('pdf-diagnostic-banner');
+      if (diagBanner) diagBanner.classList.add('hidden');
 
       captureFileForEmillynDownload(file);
 
@@ -4149,11 +4342,11 @@
             showToast(`Nenhum lançamento novo no Excel (${lastImportedDuplicateLines.length} já estavam cadastrados).`, 'success');
           } else {
             document.getElementById('import-raw-pdf-dump').classList.remove('hidden');
-            showToast('Excel lido, mas confira a estrutura abaixo.', 'error');
+            showPdfDiagnosticBanner('warning', 'Nenhum lançamento identificado na planilha', 'Verifique se a planilha possui colunas de Data, Descrição e Valor.');
           }
         } catch (err) {
           statusBadge.classList.add('hidden');
-          showToast('Erro ao ler a planilha Excel.', 'error');
+          showPdfDiagnosticBanner('error', 'Erro ao ler planilha Excel', err.message || 'Formato inválido.');
         }
         return;
       }
@@ -4194,11 +4387,11 @@
             showToast(`Nenhum lançamento novo no print (${lastImportedDuplicateLines.length} já estavam cadastrados).`, 'success');
           } else {
             document.getElementById('import-raw-pdf-dump').classList.remove('hidden');
-            showToast('Print lido, mas nenhum lançamento completo foi detectado. Veja o texto bruto abaixo.', 'error');
+            showPdfDiagnosticBanner('warning', 'Nenhum lançamento completo detectado no print', 'Confira o texto bruto extraído abaixo e ajuste manualmente se necessário.');
           }
         } catch (err) {
           statusBadge.classList.add('hidden');
-          showToast('Não foi possível ler o texto deste print. Tente uma imagem mais nítida.', 'error');
+          showPdfDiagnosticBanner('error', 'Falha no OCR da imagem', 'Tente enviar um print com maior resolução ou o PDF oficial da fatura.');
         }
         return;
       }
@@ -4232,77 +4425,77 @@
           }
         } catch (err) {
           statusBadge.classList.add('hidden');
-          showToast('Erro ao ler o arquivo de texto/CSV.', 'error');
+          showPdfDiagnosticBanner('error', 'Erro ao ler arquivo CSV/TXT', err.message || 'Falha na decodificação.');
         }
         return;
       }
 
-      if (!window.pdfjsLib) {
-        showToast('Biblioteca PDF.js ainda carregando. Tente novamente em instantes.', 'error');
-        return;
-      }
-
+      // Fluxo completo e dedicado para PDF (Nubank e outros bancos)
       try {
         statusBadge.classList.remove('hidden');
         statusText.textContent = 'Abrindo PDF da fatura...';
 
         const arrayBuffer = await file.arrayBuffer();
-        const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        let fullExtractedLines = [];
+        const extracted = await extractPdfTransactions(arrayBuffer, (msg) => {
+          statusText.textContent = msg;
+        });
 
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-          statusText.textContent = `Lendo página ${pageNum} de ${pdf.numPages}...`;
-          const page = await pdf.getPage(pageNum);
-          const textContent = await page.getTextContent();
-
-          const sortedItems = [...textContent.items].sort((a, b) => {
-            const yDiff = b.transform[5] - a.transform[5];
-            if (Math.abs(yDiff) > 5) return yDiff;
-            return a.transform[4] - b.transform[4];
-          });
-
-          const rows = [];
-          sortedItems.forEach(item => {
-            const str = (item.str || '').trim();
-            if (!str) return;
-            const y = item.transform[5];
-            const lastRow = rows[rows.length - 1];
-            if (lastRow && Math.abs(lastRow.y - y) <= 5) {
-              lastRow.parts.push({ x: item.transform[4], text: str });
-            } else {
-              rows.push({ y, parts: [{ x: item.transform[4], text: str }] });
-            }
-          });
-
-          rows.forEach(r => {
-            r.parts.sort((a, b) => a.x - b.x);
-            fullExtractedLines.push(r.parts.map(p => p.text).join('  '));
-          });
-        }
-
-        const rawText = fullExtractedLines.join('\n');
-        document.getElementById('import-raw-pdf-dump').value = rawText;
+        document.getElementById('import-raw-pdf-dump').value = extracted.rawDumpText;
         document.getElementById('toggle-raw-pdf-btn').classList.remove('hidden');
 
-        const parsedLines = smartParseAnyInvoiceInput(rawText, { sourceType: 'PDF' });
+        if (extracted.detectedYear) {
+          const yearSel = document.getElementById('import-year-select');
+          if (yearSel && Array.from(yearSel.options).some(o => o.value === extracted.detectedYear)) {
+            yearSel.value = extracted.detectedYear;
+          }
+        }
+
+        if (extracted.detectedTotalAmount !== null) {
+          lastDetectedPdfInvoiceTotal = extracted.detectedTotalAmount;
+          state.pdfTargets[state.selectedMonth] = extracted.detectedTotalAmount;
+          saveAllData(false);
+        }
+
+        const parsedLines = smartParseAnyInvoiceInput(extracted.transactionText, {
+          sourceType: 'PDF',
+          refYear: extracted.detectedYear || document.getElementById('import-year-select')?.value || '2026'
+        });
+
         statusBadge.classList.add('hidden');
 
         if (parsedLines.length > 0) {
           document.getElementById('import-raw-textarea').value = parsedLines.join('\n');
           updateImportPreviewSummary();
           const dupNote = lastImportedDuplicateLines.length > 0 ? ` (${lastImportedDuplicateLines.length} já existentes ignorados)` : '';
+          const totalNote = extracted.detectedTotalAmount !== null
+            ? ` • Total detectado na capa do PDF: <strong>${formatBRL(extracted.detectedTotalAmount)}</strong> (já preenchido na conferência do painel).`
+            : '';
+          showPdfDiagnosticBanner(
+            'success',
+            `PDF lido com sucesso (${extracted.pageCount} páginas • ${parsedLines.length} lançamentos extraídos)`,
+            `As páginas de resumo/capa foram ignoradas automaticamente para evitar duplicidade.${totalNote}`
+          );
           showToast(`${parsedLines.length} novo(s) lançamento(s) identificado(s) no PDF!${dupNote}`, 'success');
         } else if (lastImportedDuplicateLines.length > 0) {
           document.getElementById('import-raw-textarea').value = '';
           updateImportPreviewSummary();
-          showToast(`Nenhum lançamento novo no PDF (${lastImportedDuplicateLines.length} já estavam cadastrados).`, 'success');
+          showPdfDiagnosticBanner(
+            'warning',
+            `Todos os ${lastImportedDuplicateLines.length} lançamentos do PDF já estão cadastrados`,
+            'Desmarque a opção "Ignorar lançamentos já cadastrados" acima caso queira reimportar.'
+          );
         } else {
           document.getElementById('import-raw-pdf-dump').classList.remove('hidden');
-          showToast('PDF lido, mas nenhum lançamento automático foi detectado. Verifique o texto bruto abaixo.', 'error');
+          showPdfDiagnosticBanner(
+            'warning',
+            'PDF aberto, mas nenhuma linha de transação foi reconhecida automaticamente',
+            'Verifique o texto bruto extraído abaixo para conferir como o banco formatou as datas e valores.'
+          );
         }
       } catch (err) {
         statusBadge.classList.add('hidden');
-        showToast('Erro ao ler PDF. Verifique se o arquivo não possui senha.', 'error');
+        showPdfDiagnosticBanner('error', 'Falha ao processar o arquivo PDF', err.message || 'Erro desconhecido ao ler PDF.');
+        showToast(err.message || 'Erro ao ler PDF.', 'error');
       }
     }
 
@@ -4548,48 +4741,120 @@
       const ignorePayments = options.ignorePayments !== undefined
         ? options.ignorePayments
         : (document.getElementById('import-ignore-payments-chk')?.checked ?? true);
+      const includeFinancing = options.includeFinancing !== undefined
+        ? options.includeFinancing
+        : (document.getElementById('import-include-financing-chk')?.checked ?? true);
 
-      const dateStartRegex = /^(\d{4}[\-\/]\d{1,2}[\-\/]\d{1,2}|\d{1,2}\s*[\/\-\.]\s*(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ|JANEIRO|FEVEREIRO|MARCO|MARÇO|ABRIL|MAIO|JUNHO|JULHO|AGOSTO|SETEMBRO|OUTUBRO|NOVEMBRO|DEZEMBRO|FEB|APR|MAY|AUG|SEP|OCT|DEC|\d{1,2})(?:\s*[\/\-\.]\s*\d{2,4})?)\b/i;
+      const dateStartRegex = /^(\d{4}[\-\/]\d{1,2}[\-\/]\d{1,2}|\d{1,2}\s*[\/\-\.\s]\s*(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ|JANEIRO|FEVEREIRO|MARCO|MARÇO|ABRIL|MAIO|JUNHO|JULHO|AGOSTO|SETEMBRO|OUTUBRO|NOVEMBRO|DEZEMBRO|FEB|APR|MAY|AUG|SEP|OCT|DEC|\d{1,2})(?:\s*[\/\-\.\s]\s*\d{2,4})?)\b/i;
       const amountEndRegex = /([+-]?\s*(?:R\$\s*)?[+-]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}\s*[+-]?)$/;
       const amountAnywhereRegex = /[+-]?\s*(?:R\$\s*)?[+-]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}\s*[+-]?/g;
 
-      const mergedLines = [];
-      for (let i = 0; i < lines.length; i++) {
-        const curr = lines[i];
-        const hasDate = dateStartRegex.test(curr);
-        const hasAmount = amountEndRegex.test(curr);
+      // Sublinhas explicativas do Nubank (ex: "Total a pagar: R$ 721,97 (valor da transação de R$ 689,00 + ...)", "• Saldo parcelado...", "• Valor original...")
+      const isExplanatorySubline = (line) => {
+        const u = normalizeText(line).toUpperCase();
+        return (
+          u.startsWith('TOTAL A PAGAR:') ||
+          u.startsWith('VALOR DA TRANSACAO') ||
+          u.startsWith('SALDO PARCELADO') ||
+          u.startsWith('VALOR ORIGINAL') ||
+          u.startsWith('ENCARGOS:') ||
+          u.startsWith('•') ||
+          u.startsWith('* ') ||
+          /^R\$\s*[\d\.]+,\d{2}\s+EM\s+\d+X/i.test(u) ||
+          /^\(VALOR DA TRANSACAO/i.test(u)
+        );
+      };
 
-        if (hasDate && !hasAmount && i + 1 < lines.length) {
-          const next = lines[i + 1];
-          if (!dateStartRegex.test(next) && amountEndRegex.test(next)) {
-            mergedLines.push(`${curr} ${next}`);
-            i++;
-            continue;
+      const isSectionHeader = (line) => {
+        const u = normalizeText(line).toUpperCase();
+        return (
+          u.startsWith('--- PAGINA') ||
+          u.startsWith('TRANSACOES DE ') ||
+          u.startsWith('COMPRAS DE ') ||
+          u === 'PAGAMENTOS E FINANCIAMENTOS' ||
+          u.startsWith('ALISSON CONTI') ||
+          u.startsWith('EMILLYN N') ||
+          /^PAGINA\s+\d+\s+DE\s+\d+$/i.test(u) ||
+          /^FATURA\s+\d{2}\s+[A-Z]{3}\s+\d{4}/i.test(u)
+        );
+      };
+
+      // Reconstrói blocos de transação entre uma data (DD MMM) e a próxima data/cabeçalho
+      const transactionBlocks = [];
+      let currentBlock = null;
+
+      for (let i = 0; i < lines.length; i++) {
+        const rawLine = lines[i].trim();
+        if (!rawLine) continue;
+
+        if (isSectionHeader(rawLine)) {
+          if (currentBlock) {
+            transactionBlocks.push(currentBlock);
+            currentBlock = null;
           }
-          if (!dateStartRegex.test(next) && i + 2 < lines.length && !dateStartRegex.test(lines[i + 2]) && amountEndRegex.test(lines[i + 2])) {
-            mergedLines.push(`${curr} ${next} ${lines[i + 2]}`);
-            i += 2;
-            continue;
+          transactionBlocks.push({ isHeader: true, text: rawLine });
+          continue;
+        }
+
+        if (isExplanatorySubline(rawLine)) {
+          continue;
+        }
+
+        if (dateStartRegex.test(rawLine)) {
+          if (currentBlock) {
+            transactionBlocks.push(currentBlock);
+          }
+          currentBlock = { isHeader: false, lines: [rawLine] };
+        } else if (currentBlock) {
+          // Só anexa linhas de continuação se ainda não houver um valor monetário fechado ou se for continuação da descrição/valor antes da próxima data
+          const joinedSoFar = currentBlock.lines.join(' ');
+          const alreadyHasAmount = amountEndRegex.test(joinedSoFar);
+          const lineHasAmountOnly = /^[+-]?\s*(?:R\$\s*)?[+-]?\d{1,3}(?:[\.,]\d{3})*[\.,]\d{2}\s*[+-]?$/.test(rawLine);
+
+          if (!alreadyHasAmount || lineHasAmountOnly) {
+            // Limita a até 3 linhas por lançamento para nunca engolir rodapés
+            if (currentBlock.lines.length < 4) {
+              currentBlock.lines.push(rawLine);
+            }
           }
         }
-        mergedLines.push(curr);
+      }
+      if (currentBlock) {
+        transactionBlocks.push(currentBlock);
       }
 
       const results = [];
       let activeCard = defaultCard;
+      let inFinancingSection = false;
+      let currentSubsectionOwner = '';
 
       const ignoreLineKeywords = [
         'TOTAL DA FATURA', 'TOTAL A PAGAR', 'VALOR TOTAL', 'LIMITE DISPONIVEL', 'LIMITE TOTAL',
-        'PAGAMENTO MINIMO', 'VENCIMENTO', 'MELHOR DIA', 'RESUMO DA FATURA', 'ENCARGOS',
-        'IOF DE FINANCIAMENTO', 'JUROS DE MORA', 'MULTA POR ATRASO', 'TARIFA', 'ANUIDADE DIFERENCIADA'
+        'PAGAMENTO MINIMO', 'VENCIMENTO', 'MELHOR DIA', 'RESUMO DA FATURA',
+        'TARIFA', 'ANUIDADE DIFERENCIADA', 'SUBTOTAL'
       ];
 
-      for (const line of mergedLines) {
-        const upperLine = normalizeText(line).toUpperCase();
-
-        if (upperLine.includes('CARTAO') && upperLine.includes('FINAL')) {
-          if (upperLine.includes('2')) activeCard = 'Cartão 2';
+      for (const block of transactionBlocks) {
+        if (block.isHeader) {
+          const u = normalizeText(block.text).toUpperCase();
+          if (u.includes('PAGAMENTOS E FINANCIAMENTOS')) {
+            inFinancingSection = true;
+            currentSubsectionOwner = '';
+            activeCard = defaultCard;
+          } else if (u.includes('EMILLYN') || u.includes('COMPRAS DE EMILLYN')) {
+            inFinancingSection = false;
+            currentSubsectionOwner = 'Emillyn';
+            activeCard = 'Cartão 2';
+          } else if (u.includes('ALISSON') || u.includes('TRANSACOES DE ')) {
+            inFinancingSection = false;
+            currentSubsectionOwner = 'Alisson';
+            activeCard = 'Cartão 1';
+          }
+          continue;
         }
+
+        const line = block.lines.join(' ').replace(/\s{2,}/g, ' ').trim();
+        const upperLine = normalizeText(line).toUpperCase();
 
         if (ignoreLineKeywords.some(kw => upperLine.includes(kw) && !dateStartRegex.test(line))) {
           continue;
@@ -4598,9 +4863,10 @@
         const dateMatch = line.match(dateStartRegex);
         if (!dateMatch) continue;
 
-        const rawDate = dateMatch[1].replace(/\s+/g, '');
+        const rawDate = dateMatch[1].replace(/\s+/g, ' ');
         let remainder = line.slice(dateMatch[0].length).trim();
 
+        // Extrai valor monetário no final (incluindo sinal negativo "-R$ 1.200,00" ou "R$ -1.200,00")
         let rawAmount = '';
         const endAmtMatch = remainder.match(amountEndRegex);
         if (endAmtMatch) {
@@ -4617,15 +4883,35 @@
 
         if (!rawAmount) continue;
 
+        // Detecta os últimos 4 dígitos do cartão (ex: "8920", ".... 7814", "•••• 0216", "NuPay") e limpa ruídos de ícones OCR
+        let lineCard = activeCard;
+        const cardDigitsMatch = remainder.match(/^(?:[\.\•\*\-\sกบ]{0,8})?(\d{4})\b/);
+        let cardSuffixTag = '';
+        if (cardDigitsMatch) {
+          const digits = cardDigitsMatch[1];
+          if (!/^20\d{2}$/.test(digits)) {
+            cardSuffixTag = `Final ${digits}`;
+            if (digits === '0216' || digits === '6045') {
+              lineCard = 'Cartão 2';
+            } else if (['8920', '7814', '7519', '0276'].includes(digits)) {
+              lineCard = 'Cartão 1';
+            }
+            remainder = remainder.slice(cardDigitsMatch[0].length).trim();
+          }
+        } else if (/^[\.\•\*\-\sกบ]{1,6}\s+/.test(remainder)) {
+          remainder = remainder.replace(/^[\.\•\*\-\sกบ]{1,6}\s+/, '').trim();
+        }
+
         remainder = remainder
-          .replace(/^[\|\-\–\•\*\:\;\s]+/, '')
+          .replace(/^[\|\-\–\•\*\:\;\sกบ]+/, '')
           .replace(/[\|\-\–\•\*\:\;\s]+$/, '')
           .replace(/\bR\$\s*$/i, '')
           .replace(/\s{2,}/g, ' ')
           .trim();
 
+        // Extrai parcela (ex: "- Parcela 3/6", "Parcela 1/3", "3/6")
         let inst = '1x';
-        const instMatch = remainder.match(/(?:\bPARC(?:ELA)?\s*|\b|\()(\d{1,2}\s*\/\s*\d{1,2})(?:\)|\b)/i);
+        const instMatch = remainder.match(/(?:[\-\–]\s*)?(?:\bPARC(?:ELA)?\s*|\b|\()(\d{1,2}\s*\/\s*\d{1,2})(?:\)|\b)/i);
         if (instMatch) {
           const [p1, p2] = instMatch[1].split('/').map(n => parseInt(n.trim(), 10));
           if (p1 >= 1 && p2 >= 2 && p1 <= p2 && p2 <= 48) {
@@ -4637,14 +4923,31 @@
         remainder = remainder.replace(/\s+[A-Z]{2}\s*$/, '').trim();
         if (!remainder || remainder.length < 2) continue;
 
-        const upperDesc = remainder.toUpperCase();
-        if (ignorePayments && (
-          upperDesc.includes('PAGAMENTO EM') ||
+        const upperDesc = normalizeText(remainder).toUpperCase();
+
+        // Filtro de pagamentos da fatura anterior
+        const isInvoicePayment = (
+          upperDesc.startsWith('PAGAMENTO EM ') ||
           upperDesc.includes('PAGAMENTO RECEBIDO') ||
           upperDesc.includes('PAGTO FATURA') ||
           upperDesc.includes('PAGAMENTO FATURA') ||
           upperDesc.includes('SALDO ANTERIOR')
-        )) {
+        );
+        if (ignorePayments && isInvoicePayment) {
+          continue;
+        }
+
+        // Filtro da seção Pagamentos e Financiamentos (Pix no crédito, Parcelamento de fatura, IOF, Juros, Estornos)
+        const isFinancingItem = inFinancingSection || (
+          upperDesc.includes('PARCELAMENTO DE FATURA') ||
+          upperDesc.includes('ENCERRAMENTO DE DIVIDA') ||
+          upperDesc.includes('ESTORNO DE JUROS') ||
+          upperDesc === 'IOF' ||
+          upperDesc.startsWith('IOF ') ||
+          upperDesc === 'JUROS' ||
+          upperDesc.startsWith('JUROS ')
+        );
+        if (!includeFinancing && isFinancingItem && !isInvoicePayment) {
           continue;
         }
 
@@ -4654,16 +4957,24 @@
         const numericVal = parseFlexibleCurrency(cleanAmt);
         if (isNaN(numericVal) || numericVal === 0) continue;
 
+        // Enriquece a descrição com contexto útil se for de cartão adicional ou financiamento
+        let finalDesc = remainder;
+        if (currentSubsectionOwner === 'Emillyn' && !normalizeText(finalDesc).toUpperCase().includes('EMILLYN')) {
+          finalDesc = `${finalDesc} [Emillyn${cardSuffixTag ? ` • ${cardSuffixTag}` : ''}]`;
+        } else if (inFinancingSection && !isInvoicePayment && !upperDesc.includes('PARCELAMENTO') && !upperDesc.includes('IOF') && !upperDesc.includes('JUROS') && !upperDesc.includes('ESTORNO') && !upperDesc.includes('ENCERRAMENTO')) {
+          finalDesc = `Pix no Crédito — ${finalDesc}`;
+        }
+
         const formattedVal = numericVal.toFixed(2).replace('.', ',');
         const canonDate = formatCanonicalDateDDMMM(rawDate);
         results.push({
           canonDate,
           isoDate: parsePlanilhaDate(canonDate, refYear),
-          cardStr: activeCard,
-          desc: remainder,
+          cardStr: lineCard,
+          desc: finalDesc,
           finalInst: inst,
           numericVal,
-          formattedLine: `${canonDate}; ${activeCard}; ${remainder}; ${inst}; ${formattedVal}`
+          formattedLine: `${canonDate}; ${lineCard}; ${finalDesc}; ${inst}; ${formattedVal}`
         });
       }
 
@@ -4685,7 +4996,9 @@
         ? options.dedupeExisting
         : (document.getElementById('import-dedupe-existing-chk')?.checked ?? true);
 
-      let structured = smartParseStructuredRows(lines, options);
+      // Se vier de PDF ou OCR, prioriza o parser inteligente de linhas não-estruturadas (Nubank/bancos)
+      const isPdfOrOcr = options.sourceType === 'PDF' || options.sourceType === 'OCR';
+      let structured = isPdfOrOcr ? null : smartParseStructuredRows(lines, options);
       let candidates = (structured && structured.length > 0)
         ? structured
         : smartParseUnstructuredLines(lines, options);
