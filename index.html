@@ -517,7 +517,7 @@
             </button>
             <button type="button" onclick="requestClearAllExpenses()" class="px-4 py-2.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 font-semibold text-xs sm:text-sm rounded-xl flex items-center gap-2 transition">
               <i data-lucide="trash-2" class="w-4 h-4 text-rose-300"></i>
-              <span>Zerar Gastos do Mês</span>
+              <span>Zerar Gastos</span>
             </button>
           </div>
         </div>
@@ -855,16 +855,10 @@
               </div>
             </div>
 
-            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4">
               <div class="flex items-start justify-between gap-4">
                 <div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span id="wizard-item-date" class="text-xs font-semibold text-slate-500">12/11/2026 • Cartão 1</span>
-                    <button type="button" onclick="toggleWizardItemEdit()" class="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 transition">
-                      <i data-lucide="pencil" class="w-3 h-3"></i>
-                      <span id="wizard-edit-btn-label">Editar item</span>
-                    </button>
-                  </div>
+                  <span id="wizard-item-date" class="text-xs font-semibold text-slate-500">12/11/2026 • Cartão 1</span>
                   <h4 id="wizard-item-desc" class="font-display text-lg font-extrabold text-slate-900 mt-0.5">Outback Steakhouse</h4>
                   <div class="flex flex-wrap items-center gap-1.5 mt-1">
                     <span id="wizard-item-inst" class="inline-block text-xs font-semibold px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700">À vista (1x)</span>
@@ -872,40 +866,8 @@
                   </div>
                 </div>
                 <div class="text-right">
-                  <div id="wizard-item-amount-label" class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Valor Total</div>
-                  <div id="wizard-item-amount" class="font-display text-2xl font-extrabold text-slate-900 tabular-nums mt-0.5">R$ 240,00</div>
-                </div>
-              </div>
-              <div id="wizard-item-edit-panel" class="hidden pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                <div class="sm:col-span-2">
-                  <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Descrição</label>
-                  <input id="wizard-edit-desc" type="text" class="w-full px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                </div>
-                <div>
-                  <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Data</label>
-                  <input id="wizard-edit-date" type="date" class="w-full px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                </div>
-                <div>
-                  <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Cartão</label>
-                  <select id="wizard-edit-card" class="w-full px-2 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                    <option value="Cartão 1">Cartão 1</option>
-                    <option value="Cartão 2">Cartão 2</option>
-                    <option value="Cartão 3">Cartão 3</option>
-                  </select>
-                </div>
-                <div class="flex gap-2">
-                  <div class="flex-1">
-                    <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Valor (R$)</label>
-                    <input id="wizard-edit-amount" type="text" class="w-full px-2 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums" />
-                  </div>
-                  <div class="w-16">
-                    <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Parc.</label>
-                    <input id="wizard-edit-inst" type="number" min="1" max="48" class="w-full px-2 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums" />
-                  </div>
-                </div>
-                <div class="sm:col-span-2 lg:col-span-5 flex justify-end gap-2 pt-1">
-                  <button type="button" onclick="cancelWizardItemEdit()" class="px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-200/70 rounded-lg">Cancelar</button>
-                  <button type="button" onclick="saveWizardItemEdit()" class="px-3 py-1 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg">Salvar alteração do item</button>
+                  <span id="wizard-item-amount-label" class="text-xs text-slate-500 block">Valor Total</span>
+                  <span id="wizard-item-amount" class="font-display text-2xl font-extrabold text-slate-900 tabular-nums">R$ 480,00</span>
                 </div>
               </div>
             </div>
@@ -1053,9 +1015,9 @@
           <i data-lucide="alert-triangle" class="w-6 h-6"></i>
         </div>
         <div>
-          <h3 class="font-display font-bold text-slate-900 text-base">Zerar gastos do mês selecionado?</h3>
+          <h3 class="font-display font-bold text-slate-900 text-base">Zerar todos os gastos?</h3>
           <p class="text-xs text-slate-500 mt-1">
-            Todos os lançamentos do mês em exibição e as marcações de pagamento associadas a eles serão apagados na nuvem para todos os participantes. Os demais meses, perfis e PINs cadastrados serão mantidos.
+            Todos os lançamentos e marcações de pagamento serão apagados na nuvem e para todos os participantes. Os perfis e PINs cadastrados serão mantidos.
           </p>
         </div>
         <div class="flex justify-end gap-2 pt-2">
@@ -3473,23 +3435,12 @@
     }
 
     function confirmClearAllExpenses() {
-      const targetMonth = state.selectedMonth;
-      const removedIds = new Set(
-        state.expenses
-          .filter(e => (e.date || '').slice(0, 7) === targetMonth)
-          .map(e => e.id)
-      );
-      state.expenses = state.expenses.filter(e => (e.date || '').slice(0, 7) !== targetMonth);
-      if (state.payments && typeof state.payments === 'object') {
-        Object.keys(state.payments).forEach(key => {
-          const matchedId = Array.from(removedIds).find(id => key === id || key.startsWith(id + '_') || key.endsWith('_' + id));
-          if (matchedId) delete state.payments[key];
-        });
-      }
+      state.expenses = [];
+      state.payments = {};
       saveAllData(true);
       closeConfirmClearModal();
       renderCurrentView();
-      showToast(`Gastos de ${formatMonthLabel(targetMonth)} zerados na nuvem!`, 'success');
+      showToast('Todos os gastos foram zerados na nuvem!', 'success');
     }
 
     // ---------------------------------------------------------
@@ -4352,16 +4303,9 @@
         DEZ: 'DEZ', DEZEMBRO: 'DEZ', DEC: 'DEZ'
       };
 
-      const normalizedRaw = String(rawText || '')
-        .replace(/[−–—]/g, '-')
-        .replace(/ /g, ' ')
-        .replace(/
-/g, '
-');
-
-      const rawLines = normalizedRaw
-        .split('
-')
+      const rawLines = String(rawText || '')
+        .replace(/\r\n/g, '\n')
+        .split('\n')
         .map(l => l.trim())
         .filter(Boolean);
 
@@ -4370,13 +4314,18 @@
         return [];
       }
 
+      const firstCleanLine = rawLines[0].replace(/^__PAGE_\d+__\s*/, '');
+      const hasSemicolon = firstCleanLine.includes(';');
+      const hasTab = firstCleanLine.includes('\t');
+      const isStructuredDelimited = (hasSemicolon || hasTab) && rawLines.length >= 2;
+
       const results = [];
       const seenLineKeys = new Set();
 
       function registerParsedEntry(dateFormatted, cardNum, desc, instFormatted, totalVal) {
         const cleanDesc = String(desc || '')
           .replace(/^"+|"+$/g, '')
-          .replace(/^[\-\•\*]+\s*/, '')
+          .replace(/^[\-\–\—\•\*]+\s*/, '')
           .replace(/\s{2,}/g, ' ')
           .trim();
 
@@ -4384,273 +4333,280 @@
         if (isNaN(totalVal) || Math.abs(totalVal) < 0.01) return;
 
         const lowerDesc = cleanDesc.toLowerCase();
-
         if (
           lowerDesc.includes('total da fatura') ||
-          lowerDesc.includes('total a pagar') ||
           lowerDesc.includes('pagamento mínimo') ||
           lowerDesc.includes('pagamento minimo') ||
           lowerDesc.includes('limite total') ||
           lowerDesc.includes('limite disponível') ||
           lowerDesc.includes('limite disponivel') ||
           lowerDesc.includes('saldo anterior') ||
-          lowerDesc.includes('fatura anterior') ||
-          lowerDesc.includes('encargos e custo efetivo') ||
-          lowerDesc.includes('saldo parcelado de') ||
-          lowerDesc.includes('saldo em aberto') ||
-          lowerDesc.includes('fechamento da próxima fatura') ||
-          lowerDesc.includes('fechamento da proxima fatura') ||
-          lowerDesc.includes('compras de emillyn n santos') ||
-          lowerDesc.includes('pagamentos e financiamentos') ||
-          lowerDesc.includes('transações de ') ||
-          lowerDesc.includes('transacoes de ') ||
-          /^alisson conti nunes$/i.test(cleanDesc.trim()) ||
-          /^\d+\s+de\s+\d+$/i.test(cleanDesc.trim()) ||
-          /^fatura\s+\d{2}\s+[a-z]{3}\s+\d{4}/i.test(cleanDesc.trim())
+          lowerDesc.includes('saldo pendente') ||
+          lowerDesc.includes('encargos rotativos') ||
+          lowerDesc.includes('descrição') && lowerDesc.includes('valor')
         ) {
           return;
         }
 
-        const isPaymentLike =
-          lowerDesc.startsWith('pagamento em ') ||
-          lowerDesc.startsWith('pagamento ') ||
-          lowerDesc.startsWith('pgto ') ||
+        const isPaymentEntry =
+          lowerDesc.includes('pagamento recebido') ||
+          lowerDesc.includes('pagamento efetuado') ||
+          lowerDesc.includes('pagamento fatura') ||
+          lowerDesc.includes('pgto fatura') ||
+          lowerDesc.includes('pagamento de fatura') ||
           lowerDesc.includes('débito automático') ||
           lowerDesc.includes('debito automatico') ||
-          lowerDesc.includes('crédito de rotativo') ||
-          lowerDesc.includes('credito de rotativo') ||
-          lowerDesc.includes('crédito de parcelamento') ||
-          lowerDesc.includes('credito de parcelamento') ||
-          lowerDesc.includes('encerramento de dívida') ||
-          lowerDesc.includes('encerramento de divida');
+          lowerDesc.includes('valor pendente do mês anterior') ||
+          lowerDesc.includes('valor pendente do mes anterior') ||
+          lowerDesc.includes('juros de pagamento parcial');
 
-        if (ignorePayments && isPaymentLike) {
+        if (ignorePayments && isPaymentEntry) {
           return;
         }
 
-        const canonicalLine = `${dateFormatted};${cardNum};${cleanDesc};${instFormatted};${totalVal.toFixed(2).replace('.', ',')}`;
-        const dedupeKey = `${dateFormatted}|${cardNum}|${cleanDesc.toLowerCase()}|${totalVal.toFixed(2)}`;
-        if (seenLineKeys.has(dedupeKey)) return;
-        seenLineKeys.add(dedupeKey);
+        const valStr = totalVal.toFixed(2).replace('.', ',');
+        const canonical = `${dateFormatted}; ${cardNum || defaultCard}; ${cleanDesc}; ${instFormatted}; ${valStr}`;
 
-        if (dedupeExisting && existingPool.length > 0) {
+        if (dedupeExisting) {
           const isoDate = parsePlanilhaDate(dateFormatted, refYear);
-          const ym = isoDate.slice(0, 7);
-          const fp = normalizeMerchantFingerprint(cleanDesc);
-          let parcCur = 1;
-          let parcTot = 1;
-          const mParc = instFormatted.match(/^(\d+)\/(\d+)$/);
-          if (mParc) {
-            parcCur = parseInt(mParc[1], 10);
-            parcTot = parseInt(mParc[2], 10);
-          } else {
-            const xVal = parseInt(instFormatted.replace(/[^0-9]/g, ''), 10) || 1;
-            parcTot = xVal;
+          const itemYM = isoDate.slice(0, 7);
+          let remInst = 1;
+          if (instFormatted.includes('/')) {
+            const [cP, tP] = instFormatted.split('/').map(n => parseInt(n, 10));
+            if (tP && cP) remInst = Math.max(1, tP - cP + 1);
           }
-          const remainingInst = Math.max(1, parcTot - parcCur + 1);
-          const entryMonthlyVal = Number((totalVal / remainingInst).toFixed(2));
+          const monthlyVal = Number((totalVal / remInst).toFixed(2));
+          const fp = normalizeMerchantFingerprint(cleanDesc);
 
-          const match = existingPool.find(p => {
-            if (p.used) return false;
-            if (p.ym !== ym) return false;
-            if (Math.abs(p.val - entryMonthlyVal) > 0.03) return false;
-            if (p.exactDate && p.exactDate !== isoDate) return false;
-            if (fp && p.fp && fp !== p.fp && !fp.includes(p.fp) && !p.fp.includes(fp)) {
-              return false;
-            }
-            return true;
-          });
+          let matchIdx = existingPool.findIndex(e =>
+            !e.used &&
+            e.exactDate === isoDate &&
+            Math.abs(e.val - monthlyVal) <= 0.15 &&
+            (e.fp === fp || (fp.length >= 4 && e.fp.includes(fp.slice(0, 5))) || (e.fp.length >= 4 && fp.includes(e.fp.slice(0, 5))))
+          );
 
-          if (match) {
-            match.used = true;
-            duplicateSummary.push(canonicalLine);
+          if (matchIdx === -1) {
+            matchIdx = existingPool.findIndex(e =>
+              !e.used &&
+              e.ym === itemYM &&
+              Math.abs(e.val - monthlyVal) <= 0.15 &&
+              (e.fp === fp || (fp.length >= 4 && e.fp.includes(fp.slice(0, 5))) || (e.fp.length >= 4 && fp.includes(e.fp.slice(0, 5))))
+            );
+          }
+
+          if (matchIdx === -1) {
+            matchIdx = existingPool.findIndex(e =>
+              !e.used &&
+              e.exactDate === isoDate &&
+              Math.abs(e.val - monthlyVal) <= 0.05
+            );
+          }
+
+          if (matchIdx !== -1) {
+            existingPool[matchIdx].used = true;
+            duplicateSummary.push(canonical);
             return;
           }
         }
 
-        results.push(canonicalLine);
+        const dedupKey = `${dateFormatted}|${cleanDesc.toLowerCase().slice(0, 18)}|${valStr}`;
+        if (!seenLineKeys.has(dedupKey)) {
+          seenLineKeys.add(dedupKey);
+          results.push(canonical);
+        }
       }
-
-      const firstCleanLine = rawLines[0].replace(/^__PAGE_\d+__\s*/, '');
-      const hasSemicolon = firstCleanLine.includes(';');
-      const hasTab = firstCleanLine.includes('	');
-      const isStructuredDelimited = (hasSemicolon || hasTab) && rawLines.length >= 2;
 
       if (isStructuredDelimited) {
-        rawLines.forEach(line => {
-          const cleanLine = line.replace(/^__PAGE_\d+__\s*/, '');
-          const parts = cleanLine.includes(';') ? cleanLine.split(';') : cleanLine.split('	');
-          if (parts.length >= 5) {
-            const datePart = parts[0].trim();
-            const cardPart = parts[1].trim() || defaultCard;
-            const descPart = parts[2].trim();
-            const instPart = parts[3].trim() || '1x';
-            const valPart = parts[4].trim();
-            const valNum = parseFlexibleCurrency(valPart);
-            if (datePart && descPart && !isNaN(valNum) && valNum !== 0) {
-              registerParsedEntry(datePart, cardPart, descPart, instPart, valNum);
+        const sep = hasSemicolon ? ';' : '\t';
+        rawLines.forEach((rawLine, lineIdx) => {
+          let line = rawLine.replace(/^__PAGE_\d+__\s*/, '').trim();
+          if (line.startsWith('"') && line.endsWith('"') && (line.match(/"/g) || []).length === 2) {
+            line = line.slice(1, -1);
+          }
+          const cols = line.split(sep).map(c => c.replace(/^"+|"+$/g, '').trim());
+          if (cols.length < 2) return;
+
+          const joinedHeader = cols.join(' ').toLowerCase();
+          if (lineIdx === 0 && (joinedHeader.includes('descri') || joinedHeader.includes('valor') || joinedHeader.includes('data') || joinedHeader.includes('title') || joinedHeader.includes('amount'))) {
+            return;
+          }
+
+          let dateFormatted = '';
+          let dateColIdx = -1;
+          for (let i = 0; i < cols.length; i++) {
+            const c = cols[i];
+            const m1 = c.match(/^(\d{1,2})\s*[\/\-\.]\s*([A-Za-zÀ-ÿ]{3,9}|\d{1,2})(?:\s*[\/\-\.]\s*\d{2,4})?$/);
+            const mIso = c.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (m1) {
+              const d = m1[1].padStart(2, '0');
+              const mRaw = m1[2].toUpperCase();
+              const mAbbr = monthNameMap[mRaw] || (/^\d{1,2}$/.test(mRaw) ? monthAbbrs[parseInt(mRaw, 10) - 1] : '');
+              if (mAbbr) {
+                dateFormatted = `${d}/${mAbbr}`;
+                dateColIdx = i;
+                break;
+              }
+            } else if (mIso) {
+              const mAbbr = monthAbbrs[parseInt(mIso[2], 10) - 1];
+              if (mAbbr) {
+                dateFormatted = `${mIso[3]}/${mAbbr}`;
+                dateColIdx = i;
+                break;
+              }
             }
           }
-        });
-        lastImportedDuplicateLines = duplicateSummary;
-        return results;
-      }
+          if (!dateFormatted) return;
 
-      const isNubankStatement =
-        /nubank|nu pagamentos|0800\s*591\s*2117|emillyn n santos|alisson conti nunes|pagamentos e financiamentos|parcelamento de fatura/i.test(normalizedRaw);
-
-      if (isNubankStatement) {
-        const dateStartRegex = /^(\d{2})\s+(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)(.*)$/i;
-
-        let activeSectionCard = defaultCard;
-        let currentBlock = null;
-        const blocks = [];
-
-        function flushBlock() {
-          if (!currentBlock) return;
-          blocks.push(currentBlock);
-          currentBlock = null;
-        }
-
-        for (let i = 0; i < rawLines.length; i++) {
-          const clean = rawLines[i].replace(/^__PAGE_\d+__\s*/, '').trim();
-          if (!clean) continue;
-
-          if (/^compras de emillyn/i.test(clean)) {
-            flushBlock();
-            activeSectionCard = 'Cartão 2';
-            continue;
-          }
-          if (/^alisson conti nunes\s+r\$/i.test(clean) || /^transa[cç][oõ]es de\s+\d{2}/i.test(clean)) {
-            flushBlock();
-            activeSectionCard = 'Cartão 1';
-            continue;
-          }
-          if (/^pagamentos e financiamentos/i.test(clean)) {
-            flushBlock();
-            activeSectionCard = 'Cartão 1';
-            continue;
-          }
-
-          const dMatch = clean.match(dateStartRegex);
-          if (dMatch) {
-            flushBlock();
-            const day = dMatch[1];
-            const mon = monthNameMap[dMatch[2].toUpperCase()] || dMatch[2].toUpperCase();
-            const mIdx = monthAbbrs.indexOf(mon);
-            const mm = mIdx >= 0 ? String(mIdx + 1).padStart(2, '0') : '01';
-            const rest = (dMatch[3] || '').trim();
-            currentBlock = {
-              dateFormatted: `${day}/${mm}/${refYear}`,
-              card: activeSectionCard,
-              lines: rest ? [rest] : []
-            };
-            continue;
-          }
-
-          if (currentBlock) {
-            if (/^em cumprimento [àa] regula[cç][aã]o|^como assegurado pela resolu[cç][aã]o|^nu pagamentos s\.a\./i.test(clean)) {
-              flushBlock();
-              continue;
+          let totalVal = NaN;
+          let valColIdx = -1;
+          for (let i = cols.length - 1; i >= 0; i--) {
+            if (i === dateColIdx) continue;
+            const candidate = parseFlexibleCurrency(cols[i]);
+            if (!isNaN(candidate) && (cols[i].includes(',') || cols[i].includes('.') || cols[i].includes('R$'))) {
+              totalVal = candidate;
+              valColIdx = i;
+              break;
             }
-            currentBlock.lines.push(clean);
           }
-        }
-        flushBlock();
+          if (isNaN(totalVal)) return;
 
-        blocks.forEach(blk => {
-          const joined = blk.lines.join(' ').replace(/\s{2,}/g, ' ').trim();
-          if (!joined) return;
-
-          const allAmounts = Array.from(joined.matchAll(/-?\s*R\$\s*[\d\.]+,\d{2}/gi));
-          if (allAmounts.length === 0) return;
-
-          const lastAmtMatch = allAmounts[allAmounts.length - 1];
-          const valNum = parseFlexibleCurrency(lastAmtMatch[0]);
-          if (isNaN(valNum) || Math.abs(valNum) < 0.01) return;
-
-          let body = joined.slice(0, lastAmtMatch.index).trim();
-
-          body = body.replace(/total a pagar:\s*r\$\s*[\d\.,]+\s*\([^)]*\)\.?/gi, ' ');
-          body = body.replace(/•\s*saldo parcelado de\s*r\$\s*[\d\.,]+[^•]*/gi, ' ');
-          body = body.replace(/•\s*saldo em aberto de\s*r\$\s*[\d\.,]+[^•]*/gi, ' ');
-          body = body.replace(/•\s*valor original:\s*r\$\s*[\d\.,]+/gi, ' ');
-          body = body.replace(/parcelado em\s*\d+\s*vezes de\s*r\$\s*[\d\.,]+\.?/gi, ' ');
-          body = body.replace(/\s{2,}/g, ' ').trim();
-
-          let cardLabel = blk.card;
-          const cardDigitsMatch = body.match(/(?:••••\s*|)(\d{4})/);
-          if (cardDigitsMatch) {
-            const last4 = cardDigitsMatch[1];
-            if (['0216', '6045'].includes(last4)) cardLabel = 'Cartão 2';
-            else if (['8920', '7814', '7519', '0276'].includes(last4)) cardLabel = 'Cartão 1';
-            body = body.replace(/(?:••••\s*)?\d{4}/g, ' ').replace(/\s{2,}/g, ' ').trim();
+          let cardNum = defaultCard;
+          let cardColIdx = -1;
+          for (let i = 0; i < cols.length; i++) {
+            if (i === dateColIdx || i === valColIdx) continue;
+            if (/^\d{4}$/.test(cols[i])) {
+              cardNum = cols[i];
+              cardColIdx = i;
+              break;
+            }
           }
-
-          body = body.replace(/^[^\wÀ-ÿR$]+/, '').trim();
 
           let instFormatted = '1x';
-          const parcMatch = body.match(/parcela\s*(\d+\s*\/\s*\d+)/i) || body.match(/(\d+\s*\/\s*\d+)/);
-          if (parcMatch) {
-            instFormatted = parcMatch[1].replace(/\s+/g, '');
-            body = body.replace(/-?\s*parcela\s*\d+\s*\/\s*\d+/i, '').trim();
+          let instColIdx = -1;
+          for (let i = 0; i < cols.length; i++) {
+            if (i === dateColIdx || i === valColIdx || i === cardColIdx) continue;
+            const instM = cols[i].match(/^(?:parcela\s*)?(\d{1,2})\s*\/\s*(\d{1,2})$/i);
+            if (instM && parseInt(instM[2], 10) >= parseInt(instM[1], 10) && parseInt(instM[2], 10) <= 48) {
+              instFormatted = `${parseInt(instM[1], 10)}/${parseInt(instM[2], 10)}`;
+              instColIdx = i;
+              break;
+            }
           }
 
-          registerParsedEntry(blk.dateFormatted, cardLabel, body, instFormatted, valNum);
+          const descParts = [];
+          for (let i = 0; i < cols.length; i++) {
+            if ([dateColIdx, valColIdx, cardColIdx, instColIdx].includes(i)) continue;
+            if (cols[i]) descParts.push(cols[i]);
+          }
+          let desc = descParts.join(' - ').trim();
+
+          if (instFormatted === '1x') {
+            const inlineInst = desc.match(/(?:-\s*)?(?:parcela\s*)?(\d{1,2})\s*\/\s*(\d{1,2})\b/i);
+            if (inlineInst && parseInt(inlineInst[2], 10) >= parseInt(inlineInst[1], 10) && parseInt(inlineInst[2], 10) <= 48) {
+              instFormatted = `${parseInt(inlineInst[1], 10)}/${parseInt(inlineInst[2], 10)}`;
+              desc = desc.replace(inlineInst[0], '').replace(/[\-\s]+$/, '').trim();
+            }
+          }
+
+          registerParsedEntry(dateFormatted, cardNum, desc, instFormatted, totalVal);
         });
 
         lastImportedDuplicateLines = duplicateSummary;
         return results;
       }
 
-      const dateRegex = /^(\d{1,2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)[A-Z]*|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i;
-      const currencyRegex = /-?\s*R\$\s*[\d\.]+,\d{2}/gi;
+      let currentCardDigits = defaultCard;
+      let currentPage = null;
 
-      const chunks = [];
-      let activeChunk = null;
+      const dateStartRegex = /^(?:__PAGE_(\d+)__\s*)?(\d{1,2})\s*[\/\-\.]\s*([A-Za-zÀ-ÿ]{3,9}|\d{1,2})(?:\s*[\/\-\.]\s*\d{2,4})?\b\s*(.*)$/i;
+      const amountEndRegex = /([\-–—]?\s*(?:R\$\s*)?[\-–—]?\s*\d{1,3}(?:\.\d{3})*,\d{2}|[\-–—]?\s*(?:R\$\s*)?[\-–—]?\s*\d+\.\d{2})\s*$/i;
 
-      rawLines.forEach(line => {
-        const cleanLine = line.replace(/^__PAGE_\d+__\s*/, '').trim();
-        if (!cleanLine) return;
-        const dm = cleanLine.match(dateRegex);
-        if (dm) {
-          if (activeChunk) chunks.push(activeChunk);
-          activeChunk = {
-            dateRaw: dm[1],
-            rest: cleanLine.slice(dm[0].length).trim()
-          };
-        } else if (activeChunk) {
-          activeChunk.rest += ' ' + cleanLine;
+      const mergedBlocks = [];
+      let activeBlock = null;
+
+      rawLines.forEach(rawLine => {
+        const pageMatch = rawLine.match(/^__PAGE_(\d+)__\s*(.*)$/);
+        const pageNum = pageMatch ? pageMatch[1] : '1';
+        const line = (pageMatch ? pageMatch[2] : rawLine).trim();
+        if (!line) return;
+
+        if (currentPage !== null && pageNum !== currentPage) {
+          currentCardDigits = defaultCard;
+        }
+        currentPage = pageNum;
+
+        const cardHeaderMatch = line.match(/(?:final|cart[aã]o|titular|adicional|virtual)[^\d]{0,20}(\d{4})\b/i);
+        if (cardHeaderMatch && !amountEndRegex.test(line)) {
+          currentCardDigits = cardHeaderMatch[1];
+          return;
+        }
+
+        const dateMatch = line.match(dateStartRegex);
+        if (dateMatch) {
+          const day = dateMatch[2].padStart(2, '0');
+          const mRaw = dateMatch[3].toUpperCase();
+          const mAbbr = monthNameMap[mRaw] || (/^\d{1,2}$/.test(mRaw) ? monthAbbrs[parseInt(mRaw, 10) - 1] : '');
+
+          if (mAbbr && parseInt(day, 10) >= 1 && parseInt(day, 10) <= 31) {
+            if (activeBlock) mergedBlocks.push(activeBlock);
+            activeBlock = {
+              dateFormatted: `${day}/${mAbbr}`,
+              cardDigits: currentCardDigits,
+              text: dateMatch[4].trim()
+            };
+            return;
+          }
+        }
+
+        if (activeBlock) {
+          if (/^(?:R\$\s*)?[\-–—]?\s*\d{1,3}(?:\.\d{3})*,\d{2}$/i.test(line) && !amountEndRegex.test(activeBlock.text)) {
+            activeBlock.text += ' ' + line;
+            mergedBlocks.push(activeBlock);
+            activeBlock = null;
+          } else if (
+            !amountEndRegex.test(activeBlock.text) &&
+            !/^(total|subtotal|resumo|limite|fatura|vencimento|emiss[aã]o|p[aá]gina)/i.test(line)
+          ) {
+            activeBlock.text += ' ' + line;
+          } else {
+            mergedBlocks.push(activeBlock);
+            activeBlock = null;
+          }
         }
       });
-      if (activeChunk) chunks.push(activeChunk);
 
-      chunks.forEach(ch => {
-        const amts = Array.from(ch.rest.matchAll(currencyRegex));
-        if (amts.length === 0) return;
-        const lastAmt = amts[amts.length - 1];
-        const totalVal = parseFlexibleCurrency(lastAmt[0]);
-        if (isNaN(totalVal) || Math.abs(totalVal) < 0.01) return;
+      if (activeBlock) mergedBlocks.push(activeBlock);
 
-        let body = ch.rest.slice(0, lastAmt.index).trim();
+      mergedBlocks.forEach(block => {
+        const valMatch = block.text.match(amountEndRegex);
+        if (!valMatch) return;
+
+        const rawValClean = valMatch[1].replace(/[–—]/g, '-');
+        const totalVal = parseFlexibleCurrency(rawValClean);
+        if (isNaN(totalVal)) return;
+
+        let body = block.text.slice(0, valMatch.index).trim();
+        let cardNum = block.cardDigits || defaultCard;
+
+        const leadingCard = body.match(/^(?:[•\*\.]{2,4}\s*)?(\d{4})\s+(.*)$/);
+        if (leadingCard) {
+          cardNum = leadingCard[1];
+          body = leadingCard[2].trim();
+        }
+
         let instFormatted = '1x';
-        const parcM = body.match(/parcela\s*(\d+\s*\/\s*\d+)|(\d+\s*\/\s*\d+)/i);
-        if (parcM) {
-          instFormatted = (parcM[1] || parcM[2]).replace(/\s+/g, '');
-          body = body.replace(parcM[0], '').trim();
+        const instRegex = /(?:-\s*)?(?:parcela\s*)?(\d{1,2})\s*\/\s*(\d{1,2})(?!\s*\/\s*\d)/i;
+        const instMatch = body.match(instRegex);
+        if (instMatch) {
+          const curP = parseInt(instMatch[1], 10);
+          const totP = parseInt(instMatch[2], 10);
+          if (totP > 1 && totP <= 48 && curP >= 1 && curP <= totP) {
+            instFormatted = `${curP}/${totP}`;
+            body = body.replace(instMatch[0], ' ').replace(/\s{2,}/g, ' ').replace(/[\-\s]+$/, '').trim();
+          }
         }
 
-        let dateFormatted = ch.dateRaw;
-        const dmAbbr = ch.dateRaw.match(/^(\d{1,2})\s+([A-Z]{3})/i);
-        if (dmAbbr) {
-          const d = dmAbbr[1].padStart(2, '0');
-          const mAbbr = monthNameMap[dmAbbr[2].toUpperCase()] || 'JAN';
-          const mIdx = monthAbbrs.indexOf(mAbbr);
-          const mm = mIdx >= 0 ? String(mIdx + 1).padStart(2, '0') : '01';
-          dateFormatted = `${d}/${mm}/${refYear}`;
-        }
-
-        registerParsedEntry(dateFormatted, defaultCard, body, instFormatted, totalVal);
+        registerParsedEntry(block.dateFormatted, cardNum, body, instFormatted, totalVal);
       });
 
       lastImportedDuplicateLines = duplicateSummary;
@@ -4738,94 +4694,7 @@
       refreshIcons();
     }
 
-    function closeWizardEditPanel() {
-      const panel = document.getElementById('wizard-item-edit-panel');
-      const label = document.getElementById('wizard-edit-btn-label');
-      if (panel) panel.classList.add('hidden');
-      if (label) label.textContent = 'Editar item';
-    }
-
-    function toggleWizardItemEdit() {
-      const panel = document.getElementById('wizard-item-edit-panel');
-      const label = document.getElementById('wizard-edit-btn-label');
-      if (!panel) return;
-      const isOpening = panel.classList.contains('hidden');
-      if (!isOpening) {
-        closeWizardEditPanel();
-        return;
-      }
-      const item = state.wizardQueue[state.wizardIndex];
-      if (!item) return;
-      document.getElementById('wizard-edit-desc').value = item.description || '';
-      document.getElementById('wizard-edit-date').value = item.date || '';
-      const cardSelect = document.getElementById('wizard-edit-card');
-      if (cardSelect) {
-        if (!Array.from(cardSelect.options).some(o => o.value === item.card)) {
-          const opt = document.createElement('option');
-          opt.value = item.card;
-          opt.textContent = item.card;
-          cardSelect.appendChild(opt);
-        }
-        cardSelect.value = item.card || 'Cartão 1';
-      }
-      document.getElementById('wizard-edit-amount').value = Number(item.totalAmount || 0).toFixed(2).replace('.', ',');
-      document.getElementById('wizard-edit-inst').value = item.installments || 1;
-      panel.classList.remove('hidden');
-      if (label) label.textContent = 'Fechar edição';
-    }
-
-    function cancelWizardItemEdit() {
-      closeWizardEditPanel();
-    }
-
-    function saveWizardItemEdit() {
-      const item = state.wizardQueue[state.wizardIndex];
-      if (!item) return;
-      const newDesc = document.getElementById('wizard-edit-desc').value.trim();
-      const newDate = document.getElementById('wizard-edit-date').value.trim() || item.date;
-      const newCard = document.getElementById('wizard-edit-card').value || item.card;
-      const newAmount = parseFlexibleCurrency(document.getElementById('wizard-edit-amount').value);
-      const newInst = Math.max(1, parseInt(document.getElementById('wizard-edit-inst').value, 10) || 1);
-
-      if (!newDesc) {
-        showToast('Informe a descrição do lançamento.', 'error');
-        return;
-      }
-      if (isNaN(newAmount) || newAmount === 0) {
-        showToast('Informe um valor válido diferente de zero.', 'error');
-        return;
-      }
-
-      item.description = newDesc;
-      item.date = newDate;
-      item.card = newCard;
-      item.totalAmount = Number(newAmount.toFixed(2));
-      item.installments = newInst;
-
-      const ta = document.getElementById('import-raw-textarea');
-      if (ta && ta.value.trim()) {
-        const lines = ta.value.split('
-');
-        if (lines[state.wizardIndex]) {
-          const [y, m, d] = (item.date || '').split('-');
-          const brDate = (y && m && d) ? `${d}/${m}/${y}` : item.date;
-          const parcStr = item.installments > 1 ? `${item.installments}x` : '1x';
-          const amtStr = item.totalAmount.toFixed(2).replace('.', ',');
-          lines[state.wizardIndex] = `${brDate};${item.card};${item.description};${parcStr};${amtStr}`;
-          ta.value = lines.join('
-');
-          updateImportPreviewSummary();
-        }
-      }
-
-      closeWizardEditPanel();
-      renderWizardCurrentItem();
-      refreshIcons();
-      showToast('Item atualizado na fila de divisão!', 'success');
-    }
-
     function renderWizardCurrentItem() {
-      closeWizardEditPanel();
       const total = state.wizardQueue.length;
       const idx = state.wizardIndex;
       const item = state.wizardQueue[idx];
