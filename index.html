@@ -4170,20 +4170,34 @@
           const page = await pdf.getPage(pageNum);
           const textContent = await page.getTextContent();
 
-          const rowsMap = {};
-          textContent.items.forEach(item => {
-            const y = Math.round(item.transform[5] / 4) * 4;
-            if (!rowsMap[y]) rowsMap[y] = [];
-            rowsMap[y].push({ x: item.transform[4], str: item.str });
+          // Agrupa itens por proximidade vertical (tolerância de 5px) para manter colunas alinhadas na mesma linha
+          const sortedItems = [...textContent.items].sort((a, b) => {
+            const yDiff = b.transform[5] - a.transform[5];
+            if (Math.abs(yDiff) > 5) return yDiff;
+            return a.transform[4] - b.transform[4];
           });
 
-          const sortedYs = Object.keys(rowsMap).map(Number).sort((a, b) => b - a);
-          sortedYs.forEach(y => {
-            const lineText = rowsMap[y]
+          const rows = [];
+          sortedItems.forEach(item => {
+            const str = (item.str || '').trim();
+            if (!str) return;
+            const y = item.transform[5];
+            const x = item.transform[4];
+            const existingRow = rows.find(r => Math.abs(r.y - y) <= 5);
+            if (existingRow) {
+              existingRow.items.push({ x, str });
+            } else {
+              rows.push({ y, items: [{ x, str }] });
+            }
+          });
+
+          rows.sort((a, b) => b.y - a.y).forEach(r => {
+            const lineText = r.items
               .sort((a, b) => a.x - b.x)
-              .map(i => i.str.trim())
-              .filter(Boolean)
-              .join(' ');
+              .map(i => i.str)
+              .join(' ')
+              .replace(/\s{2,}/g, ' ')
+              .trim();
             if (lineText) fullExtractedLines.push(`__PAGE_${pageNum}__ ${lineText}`);
           });
         }
@@ -4414,6 +4428,184 @@
           seenLineKeys.add(dedupKey);
           results.push(canonical);
         }
+      }
+
+      // Detector especializado para Faturas em PDF do Nubank (layout moderno com seção TRANSAÇÕES DE)
+      const isNubankPdf = (options.sourceType === 'PDF' || /TRANSA[ÇC][ÕO]ES DE\s+\d{2}\s+[A-Z]{3}/i.test(rawText)) &&
+        (/Nubank|Nu Pagamentos|TRANSA[ÇC][ÕO]ES DE/i.test(rawText));
+
+      if (isNubankPdf) {
+        const cleanPageLines = rawLines.map(l => l.replace(/^__PAGE_\d+__\s*/, '').trim()).filter(Boolean);
+        const startIdx = cleanPageLines.findIndex(l => /TRANSA[ÇC][ÕO]ES DE/i.test(l));
+        const txLines = startIdx !== -1 ? cleanPageLines.slice(startIdx) : cleanPageLines;
+
+        let currentHolder = 'Alisson';
+        let inPaymentsSection = false;
+        let currentTx = null;
+
+        const dateStartRe = /^(\d{2})\s+(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b\s*(.*)$/i;
+        const moneyRe = /([\-–—]?\s*R\$\s*\d{1,3}(?:\.\d{3})*,\d{2})/g;
+
+        const flushNubankTx = () => {
+          if (!currentTx) return;
+          const rawBlock = currentTx.raw
+            .replace(/[กบΠ☑•]/g, ' ')
+            .replace(/\.{2,}/g, ' ')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+
+          // Ignora linhas puramente contábeis/internas da fatura Nubank
+          if (
+            /Pagamento em \d{2}/i.test(rawBlock) ||
+            /Cr[ée]dito de (?:rotativo|parcelamento)/i.test(rawBlock) ||
+            /Estorno de juros/i.test(rawBlock) ||
+            /Encerramento de d[íi]vida/i.test(rawBlock) ||
+            /Saldo em rotativo/i.test(rawBlock) ||
+            /IOF Complementar por renegocia[çc][ãa]o/i.test(rawBlock) ||
+            /^(?:IOF|Juros) de rotativo/i.test(rawBlock)
+          ) {
+            currentTx = null;
+            return;
+          }
+
+          // Pega apenas a parte principal antes de "Total a pagar:" (que detalha juros/IOF de Pix no crédito/parcelamento)
+          const mainPart = rawBlock.split(/Total a pagar:/i)[0].trim();
+          const moneyMatches = mainPart.match(moneyRe);
+
+          if (moneyMatches && moneyMatches.length > 0) {
+            const firstMoney = moneyMatches[0];
+            const totalVal = parseFlexibleCurrency(firstMoney.replace(/[–—]/g, '-'));
+
+            // Extrai últimos 4 dígitos do cartão se presentes (ex: 8920, 7814, 0216, 6045)
+            const cardDigitsMatch = mainPart.match(/\b(\d{4})\b/);
+            const cardToken = cardDigitsMatch ? cardDigitsMatch[1] : defaultCard;
+
+            // Limpa a descrição mantendo o nome do estabelecimento intacto
+            let desc = mainPart
+              .replace(firstMoney, '')
+              .replace(/\b\d{4}\b/g, ' ')
+              .replace(/\s+-[\s]*$/, '')
+              .replace(/\s{2,}/g, ' ')
+              .trim();
+
+            // Detecta parcela (ex: "Parcela 3/6" -> "3/6")
+            let instFormatted = '1x';
+            const parcMatch = desc.match(/(?:-\s*)?Parcela\s+(\d{1,2})\s*\/\s*(\d{1,2})/i);
+            if (parcMatch) {
+              instFormatted = `${parseInt(parcMatch[1], 10)}/${parseInt(parcMatch[2], 10)}`;
+              desc = desc.replace(parcMatch[0], ' ').replace(/\s{2,}/g, ' ').replace(/[\-\s]+$/, '').trim();
+            }
+
+            // Corrige ordem invertida do NuPay quando extraído fora de ordem (ex: "NuPay iFood -" -> "iFood - NuPay")
+            if (/^NuPay\s+iFood\s*-?$/i.test(desc)) {
+              desc = 'iFood - NuPay';
+            } else if (/^iFood\s*-\s*NuPay$/i.test(desc)) {
+              desc = 'iFood - NuPay';
+            }
+
+            // Se estiver na seção de Pagamentos e Financiamentos e for transferência Pix no crédito
+            if (inPaymentsSection && !/Parcelamento|IOF|Juros/i.test(desc)) {
+              desc = `Pix no Crédito - ${desc}`;
+            }
+
+            // Identifica o titular do cartão adicional no texto para facilitar a divisão no wizard
+            if (currentHolder !== 'Alisson' && !desc.toLowerCase().includes(currentHolder.toLowerCase())) {
+              desc = `${desc} [${currentHolder}]`;
+            }
+
+            registerParsedEntry(currentTx.dateFormatted, cardToken, desc, instFormatted, totalVal);
+          }
+          currentTx = null;
+        };
+
+        for (const line of txLines) {
+          // Ignora cabeçalhos e rodapés repetidos de página do Nubank
+          if (
+            /^TRANSA[ÇC][ÕO]ES DE\s+\d{2}\s+[A-Z]{3}/i.test(line) ||
+            /^ALISSON CONTI NUNES$/i.test(line) ||
+            /^FATURA\s+\d{2}\s+[A-Z]{3}\s+\d{4}$/i.test(line) ||
+            /^EMISS[ÃA]O E ENVIO\s+\d{2}\s+[A-Z]{3}\s+\d{4}$/i.test(line) ||
+            /^\d{1,2}\s*de\s*\d{1,2}$/i.test(line) ||
+            /^[กบΠ☑]+$/i.test(line)
+          ) {
+            continue;
+          }
+
+          // Detecta cabeçalho de seção do titular principal (ex: "Alisson Conti Nunes R$ 2.876,13")
+          if (/^Alisson Conti Nunes\s+R\$/i.test(line)) {
+            flushNubankTx();
+            currentHolder = 'Alisson';
+            inPaymentsSection = false;
+            continue;
+          }
+
+          // Detecta seção de cartão adicional (ex: "Compras de Emillyn N Santos")
+          const subHolderMatch = line.match(/^Compras de\s+([A-Za-zÀ-ÿ]+)/i);
+          if (subHolderMatch) {
+            flushNubankTx();
+            currentHolder = subHolderMatch[1];
+            inPaymentsSection = false;
+            continue;
+          }
+
+          // Detecta seção "Pagamentos e Financiamentos"
+          if (/^Pagamentos e Financiamentos/i.test(line)) {
+            flushNubankTx();
+            currentHolder = 'Alisson';
+            inPaymentsSection = true;
+            continue;
+          }
+
+          // Encerra leitura ao chegar nos textos legais do Banco Central no final da última página
+          if (/Em cumprimento [àa] regula[çc][ãa]o do Banco Central/i.test(line)) {
+            flushNubankTx();
+            break;
+          }
+
+          // Caso especial da pág. 10 onde duas datas iguais ("19 NOV") aparecem agrupadas antes das descrições
+          const multiDateMatch = line.match(/^(\d{2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ))\s+(\d{2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ))\s*(.*)$/i);
+          if (multiDateMatch) {
+            flushNubankTx();
+            const d1 = multiDateMatch[1].toUpperCase().replace(/\s+/, '/');
+            currentTx = {
+              dateFormatted: d1,
+              raw: multiDateMatch[3] || ''
+            };
+            continue;
+          }
+
+          const dMatch = line.match(dateStartRe);
+          if (dMatch) {
+            flushNubankTx();
+            const day = dMatch[1].padStart(2, '0');
+            const mAbbr = monthNameMap[dMatch[2].toUpperCase()] || dMatch[2].toUpperCase();
+            currentTx = {
+              dateFormatted: `${day}/${mAbbr}`,
+              raw: dMatch[3] || ''
+            };
+          } else if (currentTx) {
+            // Se já fechou um valor monetário na transação atual e aparece outra transação sem data na mesma data (caso pág. 10)
+            if (
+              moneyRe.test(currentTx.raw.split(/Total a pagar:/i)[0]) &&
+              moneyRe.test(line) &&
+              !/Total a pagar:/i.test(line) &&
+              !/^[•\-\*]/.test(line)
+            ) {
+              const prevDate = currentTx.dateFormatted;
+              flushNubankTx();
+              currentTx = {
+                dateFormatted: prevDate,
+                raw: line
+              };
+            } else {
+              currentTx.raw += ' ' + line;
+            }
+          }
+        }
+        flushNubankTx();
+
+        lastImportedDuplicateLines = duplicateSummary;
+        return results;
       }
 
       if (isStructuredDelimited) {
@@ -4735,7 +4927,11 @@
         state.wizardSplitMode = 'EQUAL';
         state.wizardLockedUsers = {};
         updateWizardSplitModeButtons();
-        const defaultSelected = state.users.filter(u => u.isCore).map(u => u.id);
+        let defaultSelected = state.users.filter(u => u.isCore).map(u => u.id);
+        if (/\[Emillyn\]/i.test(item.description)) {
+          const emillynUser = state.users.find(u => normalizeText(u.name).includes('emillyn'));
+          if (emillynUser) defaultSelected = [emillynUser.id];
+        }
         renderWizardParticipantsGrid(defaultSelected, {});
       }
       updateWizardSummary();
